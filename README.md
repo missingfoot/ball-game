@@ -14,7 +14,7 @@ A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file
 
 Glowing orbs on the safe path, about every 80–140 tiles. A timer bar at the top shows how long each one has left, and it blinks in the last 2 seconds.
 
-- **Spring** (green, 8 s): the ball bounces again every time it lands.
+- **Auto-jump** (green, 6 s, rare): spots holes and blocks ahead and jumps for you, timing the jump so you land safely. You still steer.
 - **Smash** (orange, 8 s): crash straight through raised blocks. Holes still kill you.
 - **Magnet** (blue, 10 s): gems within 3 columns fly to you.
 

@@ -139,7 +139,7 @@ function genRow(z) {
   }
   let pow = null;
   if (z >= g.nextPow && t[L] !== null) {
-    pow = { x: L, type: POWER_TYPES[(rnd(POWER_TYPES.length)) | 0] };
+    pow = { x: L, type: pickPower() };
     g.nextPow = z + 80 + (rnd(60) | 0);
   } else if (t[L] !== null && rnd() < 0.14) gem = L;
   rows.set(z, { t, gem, pow });
@@ -157,13 +157,15 @@ function tileH(x, z) {
 
 // ---------- game state ----------
 // ---------- power-ups ----------
-const POWER_TYPES = ['spring', 'smash', 'magnet'];
+const POWER_TYPES = ['autojump', 'smash', 'magnet'];
+const POWER_WEIGHT = { autojump: 1, smash: 2, magnet: 3 };   // auto-jump is the rare one
+function pickPower() { let r = rnd(6); for (const k of POWER_TYPES) if ((r -= POWER_WEIGHT[k]) < 0) return k; return 'magnet'; }
 const POWERS = {
-  spring: { name: 'SPRING', desc: 'auto-bounce', dur: 8, col: '#5dff8a', rgb: [93, 255, 138] },
+  autojump: { name: 'AUTO-JUMP', desc: 'jumps holes and blocks for you', dur: 6, col: '#5dff8a', rgb: [93, 255, 138] },
   smash:  { name: 'SMASH', desc: 'crash through blocks', dur: 8, col: '#ff7a2f', rgb: [255, 122, 47] },
   magnet: { name: 'MAGNET', desc: 'gems fly to you', dur: 10, col: '#4fc3ff', rgb: [79, 195, 255] },
 };
-let power = { spring: 0, smash: 0, magnet: 0 }, toast = null, flyers = [];
+let power = { autojump: 0, smash: 0, magnet: 0 }, toast = null, flyers = [];
 const R = 0.22;             // ball radius
 const SPEED = 10;           // constant forward speed (tiles per second)
 const GRAV = 30, JUMP_V = 9.2;
@@ -179,7 +181,7 @@ function newGame(cp = { lvl: 0, score: 0, gems: 0 }) {
   if (cp.lvl > 0) { gen.z = Math.floor(startZ) - 8; gen.safeUntil = Math.floor(startZ) + 22; }
   ball = { x: 3.5, y: 0, z: startZ, vx: 0, vy: 0, ground: true, coyote: 0, alive: true };
   cam = { x: 3.5, y: 1.6, z: startZ - 3.2 };
-  power = { spring: 0, smash: 0, magnet: 0 }; toast = null; flyers = [];
+  power = { autojump: 0, smash: 0, magnet: 0 }; toast = null; flyers = [];
   score = cp.score; gems = cp.gems; time = 0; deadT = 0; particles = []; shake = 0; roll = 0; rollSide = 0;
   zoneIdx = cp.lvl; banner = { lvl: cp.lvl + 1, name: ZONES[cp.lvl % ZONES.length].name, t: 0 }; shooters = []; lightning.flash = 0;
   checkpoint = { ...cp };
@@ -228,6 +230,42 @@ cv.addEventListener('pointercancel', endTouch);
 function burst(x, y, z, col, n, spd = 3) {
   for (let i = 0; i < n; i++) particles.push({ x, y, z, vx: rnd(spd, -spd), vy: rnd(spd * 1.5, 0), vz: rnd(spd, -spd) * 0.5, life: rnd(0.9, 0.4), col });
 }
+// Simulate jumping right now from the ball's position (no steering) using the
+// game's own rules. True if it lands on solid ground without crashing.
+function jumpLandsSafely(b) {
+  const dt = 1 / 120;
+  let x = b.x, z = b.z, y = b.y, vy = JUMP_V;
+  for (let i = 0; i < 240; i++) {
+    z += SPEED * dt;
+    const hf = tileH(x, z + R * 0.7);
+    if (hf !== null && hf > y + 0.3) return false;
+    const gh = tileH(x, z), py = y;
+    vy -= GRAV * dt; y += vy * dt;
+    if (gh !== null && y <= gh && py >= gh - 0.02 && vy <= 0) {
+      // landed: need floor to stand on, and room to jump again before the next block
+      if (tileH(x, z + 0.4) === null) return false;
+      for (let d = 0.2; d <= 1.0; d += 0.2) { const h = tileH(x, z + d); if (h !== null && h > gh + 0.3) return false; }
+      return true;
+    }
+    if (y < -0.04) return false;
+  }
+  return false;
+}
+// Look straight ahead: is a hole or a block coming up, and is now a good time?
+function shouldAutoJump(b) {
+  let hole = Infinity, wall = Infinity;
+  for (let d = 0.1; d <= 1.6; d += 0.1) {
+    const h = tileH(b.x, b.z + d);
+    if (h === null) { hole = d; break; }
+    if (h > b.y + 0.3) { wall = d; break; }
+  }
+  if (hole == Infinity && wall == Infinity) return false;
+  // trigger windows: blocks need an earlier take-off to clear the top
+  const inWindow = hole <= 0.7 || wall <= 1.4;
+  const lastChance = hole <= 0.25 || wall <= 0.95;
+  if (!inWindow) return false;
+  return jumpLandsSafely(b) || lastChance;
+}
 function die(kind) {
   if (window.__god) return;
   if (!ball.alive) return;
@@ -262,15 +300,15 @@ function update(dt) {
     roll += speed * dt / R * 0.4; // visual spin, slowed to avoid strobing
 
     for (const k in power) power[k] = Math.max(0, power[k] - dt);
-    // spring: bounce again as soon as we touch down
-    const springJump = power.spring > 0 && b.ground;
-    if (springJump) jumpBuf = 0.15;
+    // auto-jump: spot a hole or block ahead and jump at a moment that lands safely
+    const autoJumpNow = power.autojump > 0 && b.ground && b.alive && shouldAutoJump(b);
+    if (autoJumpNow) jumpBuf = 0.15;
     // jump
     jumpBuf -= dt;
     b.coyote -= dt;
     if (jumpBuf > 0 && (b.ground || b.coyote > 0)) {
       b.vy = JUMP_V; b.ground = false; b.coyote = 0; jumpBuf = 0;
-      if (springJump) beep(220, 0.2, 'sine', 0.08, 700); else beep(300, 0.18, 'square', 0.05, 500);
+      if (autoJumpNow) beep(220, 0.2, 'sine', 0.08, 700); else beep(300, 0.18, 'square', 0.05, 500);
     }
 
     // walls: block tops higher than the ball's bottom = crash
@@ -731,7 +769,7 @@ function drawPowerIcon(type, x, y, r, alpha = 1, glowing = false) {
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = '#fff'; ctx.fillStyle = '#fff'; ctx.lineWidth = Math.max(1.5, r * 0.16); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.beginPath();
-  if (type == 'spring') {            // two up chevrons
+  if (type == 'autojump') {            // two up chevrons
     for (const dy of [-0.18, 0.22]) { ctx.moveTo(x - r * 0.42, y + (dy + 0.18) * r); ctx.lineTo(x, y + (dy - 0.22) * r); ctx.lineTo(x + r * 0.42, y + (dy + 0.18) * r); }
     ctx.stroke();
   } else if (type == 'smash') {      // starburst
@@ -763,9 +801,9 @@ function drawBall() {
   const [cx, cy, s] = proj(b.x, b.y + R, b.z);
   const rad = R * s;
   if (power.smash > 0) glow(cx, cy, rad * (2.2 + 0.3 * Math.sin(time * 30)), '255,120,40', 0.6 * fadeP('smash'));
-  if (power.spring > 0 && gh !== null) {   // green pad ring under the ball
+  if (power.autojump > 0 && gh !== null) {   // green pad ring under the ball
     const [gx, gy, gs] = proj(b.x, gh, b.z);
-    ctx.strokeStyle = `rgba(93,255,138,${0.8 * fadeP('spring')})`; ctx.lineWidth = Math.max(1.5, gs * 0.03);
+    ctx.strokeStyle = `rgba(93,255,138,${0.8 * fadeP('autojump')})`; ctx.lineWidth = Math.max(1.5, gs * 0.03);
     ctx.beginPath(); ctx.ellipse(gx, gy, R * gs * 1.4, R * gs * 0.5, 0, 0, Math.PI * 2); ctx.stroke();
   }
   // stacked circles: each smaller, brighter, nudged toward the light
