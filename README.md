@@ -16,3 +16,12 @@ A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file
 - **Curves:** the track data is a straight 7-wide grid. Each point is pushed sideways and up by `distance²` times a slowly changing sine before drawing, so the road bends and climbs into the sky.
 - **Blocks:** each tile is drawn as a top face plus front and side faces that hang below it, drawn far to near.
 - **Marble:** 40 stacked circles, each smaller, brighter and nudged toward the light, with no lighting math.
+
+## Fair tracks
+
+The track is random, but the generator guarantees a path a human can follow:
+- The safe lane moves one column at a time and holds for a few rows between moves.
+- Full-width gaps always leave enough floor after them to land and jump again.
+- Every section ends on solid floor, followed by a short stretch of plain floor.
+
+`node tools/fairness-check.js` (needs Playwright) generates tracks and searches them with human-like limits: a decision every 0.1 s, slower steering and a hitbox margin. It reports any section that can't be passed.
