@@ -20,6 +20,8 @@
 // ---------------------------------------------------------------------------
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
+// older Safari has no roundRect: fall back to plain rectangles
+if (!ctx.roundRect) CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h) { this.rect(x, y, w, h); };
 let W = 0, H = 0, DPR = 1;
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
@@ -69,7 +71,7 @@ const DEPTH_BOTTOM = -1.3;      // bottom of every block
 let rows, gen;
 function resetTrack() {
   rows = new Map();
-  gen = { lane: 3, prevLane: 3, prev2: 3, hold: 0, breath: 0, mode: 'open', left: 0, i: 0, period: 7, gapLen: 1, run: 7 };
+  gen = { lane: 3, prevLane: 3, prev2: 3, hold: 0, breath: 0, nextPow: 70, mode: 'open', left: 0, i: 0, period: 7, gapLen: 1, run: 7 };
 }
 function pickMode(d) {
   const modes = [
@@ -99,7 +101,7 @@ function genRow(z) {
     } else g.left = 14 + (rnd(10) | 0);
     g.breath = 3;   // a few plain rows between sections
   }
-  if (g.breath > 0) { g.breath--; rows.set(z, { t, gem: -1 }); g.prev2 = g.prevLane; g.prevLane = g.lane; return; }
+  if (g.breath > 0) { g.breath--; rows.set(z, { t, gem: -1, pow: null }); g.prev2 = g.prevLane; g.prevLane = g.lane; return; }
   g.left--; g.i++;
   // Path lane: moves one column at a time, and holds for a few rows between
   // moves so the ball (7.5 tiles/s sideways at 10 tiles/s forward) can follow.
@@ -135,8 +137,12 @@ function genRow(z) {
       break;
     }
   }
-  if (t[L] !== null && rnd() < 0.14) gem = L;
-  rows.set(z, { t, gem });
+  let pow = null;
+  if (z >= g.nextPow && t[L] !== null) {
+    pow = { x: L, type: POWER_TYPES[(rnd(POWER_TYPES.length)) | 0] };
+    g.nextPow = z + 80 + (rnd(60) | 0);
+  } else if (t[L] !== null && rnd() < 0.14) gem = L;
+  rows.set(z, { t, gem, pow });
 }
 function row(z) {
   if (z < 0) return null;
@@ -150,6 +156,14 @@ function tileH(x, z) {
 }
 
 // ---------- game state ----------
+// ---------- power-ups ----------
+const POWER_TYPES = ['spring', 'smash', 'magnet'];
+const POWERS = {
+  spring: { name: 'SPRING', desc: 'auto-bounce', dur: 8, col: '#5dff8a', rgb: [93, 255, 138] },
+  smash:  { name: 'SMASH', desc: 'crash through blocks', dur: 8, col: '#ff7a2f', rgb: [255, 122, 47] },
+  magnet: { name: 'MAGNET', desc: 'gems fly to you', dur: 10, col: '#4fc3ff', rgb: [79, 195, 255] },
+};
+let power = { spring: 0, smash: 0, magnet: 0 }, toast = null, flyers = [];
 const R = 0.22;             // ball radius
 const SPEED = 10;           // constant forward speed (tiles per second)
 const GRAV = 30, JUMP_V = 9.2;
@@ -165,6 +179,7 @@ function newGame(cp = { lvl: 0, score: 0, gems: 0 }) {
   if (cp.lvl > 0) { gen.z = Math.floor(startZ) - 8; gen.safeUntil = Math.floor(startZ) + 22; }
   ball = { x: 3.5, y: 0, z: startZ, vx: 0, vy: 0, ground: true, coyote: 0, alive: true };
   cam = { x: 3.5, y: 1.6, z: startZ - 3.2 };
+  power = { spring: 0, smash: 0, magnet: 0 }; toast = null; flyers = [];
   score = cp.score; gems = cp.gems; time = 0; deadT = 0; particles = []; shake = 0; roll = 0; rollSide = 0;
   zoneIdx = cp.lvl; banner = { lvl: cp.lvl + 1, name: ZONES[cp.lvl % ZONES.length].name, t: 0 }; shooters = []; lightning.flash = 0;
   checkpoint = { ...cp };
@@ -246,12 +261,16 @@ function update(dt) {
     b.z += speed * dt;
     roll += speed * dt / R * 0.4; // visual spin, slowed to avoid strobing
 
+    for (const k in power) power[k] = Math.max(0, power[k] - dt);
+    // spring: bounce again as soon as we touch down
+    const springJump = power.spring > 0 && b.ground;
+    if (springJump) jumpBuf = 0.15;
     // jump
     jumpBuf -= dt;
     b.coyote -= dt;
     if (jumpBuf > 0 && (b.ground || b.coyote > 0)) {
       b.vy = JUMP_V; b.ground = false; b.coyote = 0; jumpBuf = 0;
-      beep(300, 0.18, 'square', 0.05, 500);
+      if (springJump) beep(220, 0.2, 'sine', 0.08, 700); else beep(300, 0.18, 'square', 0.05, 500);
     }
 
     // walls: block tops higher than the ball's bottom = crash
@@ -259,7 +278,18 @@ function update(dt) {
     const probe = [[b.x, b.z + R * 0.7], [b.x - R * 0.5, b.z], [b.x + R * 0.5, b.z]];
     for (const [px, pz] of probe) {
       const h = tileH(px, pz);
-      if (h !== null && h > b.y + 0.3) { die('crash'); break; }
+      if (h !== null && h > b.y + 0.3) {
+        if (power.smash > 0) {   // flatten the block to floor level and keep going
+          const zi = Math.floor(pz), xi = Math.floor(px);
+          row(zi).t[xi] = 0;
+          burst(xi + 0.5, h - 0.2, zi + 0.3, COL.hiA, 22, 4);
+          burst(xi + 0.5, h - 0.2, zi + 0.3, POWERS.smash.rgb, 10, 3);
+          shake = Math.max(shake, 0.12);
+          beep(70, 0.18, 'sawtooth', 0.1, -30); beep(160, 0.1, 'square', 0.05, -100);
+          continue;
+        }
+        die('crash'); break;
+      }
     }
     // dropped into a hole and reached its far edge: you're not getting out
     if (b.alive && b.y < -0.04) {
@@ -294,6 +324,43 @@ function update(dt) {
         }
       }
     }
+    // magnet: pull in every gem nearby
+    if (power.magnet > 0) {
+      for (let zz = Math.floor(b.z) - 1; zz <= Math.floor(b.z) + 7; zz++) {
+        const r = row(zz);
+        if (r && r.gem >= 0 && Math.abs(r.gem + 0.5 - b.x) < 3.5) {
+          flyers.push({ x: r.gem + 0.5, y: r.t[r.gem] + 0.6, z: zz + 0.5, t: 0 });
+          r.gem = -1;
+        }
+      }
+    }
+    for (const f of flyers) {
+      f.t += dt * 3.5;
+      const k = Math.min(1, f.t);
+      f.x = lerp(f.x, b.x, k); f.y = lerp(f.y, b.y + R, k); f.z = lerp(f.z, b.z, k);
+      if (f.t >= 1) {
+        gems++; score += 25; f.done = true;
+        burst(b.x, b.y + R, b.z, COL.gem, 6, 2);
+        beep(880 + gems % 5 * 110, 0.1, 'triangle', 0.06, 600);
+      }
+    }
+    flyers = flyers.filter(f => !f.done);
+    // power-up pickups
+    for (let zz = Math.floor(b.z) - 1; zz <= Math.floor(b.z) + 1; zz++) {
+      const r = row(zz);
+      if (r && r.pow) {
+        const px = r.pow.x + 0.5, pz = zz + 0.5, py = r.t[r.pow.x] + 0.6;
+        if (Math.hypot(px - b.x, pz - b.z, py - (b.y + R)) < 0.8) {
+          const P = POWERS[r.pow.type];
+          power[r.pow.type] = P.dur;
+          toast = { type: r.pow.type, t: 0 };
+          burst(px, py, pz, P.rgb, 26, 4);
+          [392, 523, 659, 784].forEach((f, i) => setTimeout(() => beep(f, 0.12, 'square', 0.045), i * 55));
+          r.pow = null;
+        }
+      }
+    }
+    if (toast) { toast.t += dt; if (toast.t > 1.6) toast = null; }
     score += speed * dt;
   } else if (state == 'dead') {
     if (!b.stuck) b.z += speed * 0.4 * dt * Math.max(0, 1 - deadT);
@@ -647,6 +714,40 @@ function drawRow(z) {
     ctx.fillStyle = mix(COL.gem, [255, 255, 255], 0.2 + 0.3 * Math.sin(time * 6)); ctx.fill();
     ctx.restore();
   }
+  if (r.pow && state != 'title') {
+    const py = r.t[r.pow.x] + 0.62 + Math.sin(time * 3 + z) * 0.1;
+    const [px, pyy, s] = proj(r.pow.x + 0.5, py, z + 0.5);
+    drawPowerIcon(r.pow.type, px, pyy, 0.3 * s, 1 - fog * 0.8, true);
+  }
+}
+// a round badge with a simple glyph for each power-up
+function drawPowerIcon(type, x, y, r, alpha = 1, glowing = false) {
+  if (r < 1) return;
+  const P = POWERS[type];
+  ctx.save(); ctx.globalAlpha = alpha;
+  if (glowing) glow(x, y, r * 2.4, P.rgb.join(','), 0.45 + 0.15 * Math.sin(time * 6));
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, P.col); g.addColorStop(1, mix(P.rgb, [0, 0, 0], 0.45));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.fillStyle = '#fff'; ctx.lineWidth = Math.max(1.5, r * 0.16); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (type == 'spring') {            // two up chevrons
+    for (const dy of [-0.18, 0.22]) { ctx.moveTo(x - r * 0.42, y + (dy + 0.18) * r); ctx.lineTo(x, y + (dy - 0.22) * r); ctx.lineTo(x + r * 0.42, y + (dy + 0.18) * r); }
+    ctx.stroke();
+  } else if (type == 'smash') {      // starburst
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4 + time * 1.5, r0 = r * 0.16, r1 = r * (i % 2 ? 0.42 : 0.6);
+      ctx.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0); ctx.lineTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1);
+    }
+    ctx.stroke();
+  } else {                           // horseshoe magnet
+    ctx.lineWidth = Math.max(2, r * 0.24); ctx.lineCap = 'butt';
+    ctx.arc(x, y - r * 0.02, r * 0.36, Math.PI, 0, true);
+    ctx.moveTo(x - r * 0.36, y - r * 0.02); ctx.lineTo(x - r * 0.36, y - r * 0.42);
+    ctx.moveTo(x + r * 0.36, y - r * 0.02); ctx.lineTo(x + r * 0.36, y - r * 0.42);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 function drawBall() {
   const b = ball;
@@ -661,6 +762,12 @@ function drawBall() {
   }
   const [cx, cy, s] = proj(b.x, b.y + R, b.z);
   const rad = R * s;
+  if (power.smash > 0) glow(cx, cy, rad * (2.2 + 0.3 * Math.sin(time * 30)), '255,120,40', 0.6 * fadeP('smash'));
+  if (power.spring > 0 && gh !== null) {   // green pad ring under the ball
+    const [gx, gy, gs] = proj(b.x, gh, b.z);
+    ctx.strokeStyle = `rgba(93,255,138,${0.8 * fadeP('spring')})`; ctx.lineWidth = Math.max(1.5, gs * 0.03);
+    ctx.beginPath(); ctx.ellipse(gx, gy, R * gs * 1.4, R * gs * 0.5, 0, 0, Math.PI * 2); ctx.stroke();
+  }
   // stacked circles: each smaller, brighter, nudged toward the light
   const N = 40;
   for (let i = 0; i < N; i++) {
@@ -695,6 +802,30 @@ function drawBall() {
   hl.addColorStop(0, 'rgba(255,255,255,0.85)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = hl;
   ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill();
+  if (power.smash > 0) {   // molten tint
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const mg = ctx.createRadialGradient(cx, cy + rad * 0.3, 0, cx, cy, rad);
+    mg.addColorStop(0, `rgba(255,150,40,${0.75 * fadeP('smash')})`); mg.addColorStop(1, `rgba(255,60,0,${0.25 * fadeP('smash')})`);
+    ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  if (power.magnet > 0) {  // pulsing field rings
+    for (let i = 0; i < 3; i++) {
+      const ph = (time * 1.2 + i / 3) % 1;
+      ctx.strokeStyle = `rgba(79,195,255,${(1 - ph) * 0.7 * fadeP('magnet')})`; ctx.lineWidth = Math.max(1.5, rad * 0.08);
+      ctx.beginPath(); ctx.arc(cx, cy, rad * (1.2 + ph * 1.6), 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+}
+// power-up effects blink during their last 2 seconds
+function fadeP(k) { return power[k] > 2 ? 1 : 0.35 + 0.65 * ((time * 8 | 0) % 2); }
+function drawFlyers() {
+  for (const f of flyers) {
+    if (f.z - cam.z < NEAR) continue;
+    const [x, y, s] = proj(f.x, f.y, f.z), sz = 0.16 * s;
+    ctx.fillStyle = '#ffe95a';
+    ctx.beginPath(); ctx.moveTo(x, y - sz); ctx.lineTo(x + sz * 0.6, y); ctx.lineTo(x, y + sz); ctx.lineTo(x - sz * 0.6, y); ctx.fill();
+  }
 }
 // fixed spots on the unit sphere: [x, y, z, size, light?]
 const SPOTS = (() => {
@@ -738,6 +869,7 @@ function draw() {
   if (ballBelow) drawRow(zb);
   for (let z = zb - 1; z >= zc; z--) drawRow(z);
   drawParticles();
+  drawFlyers();
   drawWeatherFront();
   ctx.restore();
 
@@ -746,7 +878,29 @@ function draw() {
     text(Math.floor(score), u * 0.8, u * 1.2, u * 1.3, 'left');
     text('◆ ' + gems, u * 0.8, u * 2.5, u * 0.8, 'left', '#ffe95a');
     text('BEST ' + best, W - u * 0.8, u * 1.2, u * 0.8, 'right');
+    // active power-up timers, centred under the top edge
+    const act = state == 'play' ? POWER_TYPES.filter(k => power[k] > 0) : [];
+    const ph = Math.max(u * 1.1, 30), bw = ph * 3.2, gap = ph * 0.35;
+    const x0 = W / 2 - (act.length * bw + (act.length - 1) * gap) / 2;
+    act.forEach((k, i) => {
+      const P = POWERS[k], x = x0 + i * (bw + gap), y = u * 3.6 + ph * 0.2, f = power[k] / P.dur;
+      ctx.globalAlpha = power[k] > 2 ? 1 : 0.4 + 0.6 * ((time * 8 | 0) % 2);
+      ctx.fillStyle = 'rgba(20,6,40,0.55)';
+      ctx.beginPath(); ctx.roundRect(x, y - ph / 2, bw, ph, ph / 2); ctx.fill();
+      ctx.fillStyle = P.col;
+      ctx.beginPath(); ctx.roundRect(x + ph * 1.05, y - ph * 0.16, (bw - ph * 1.35) * f, ph * 0.32, ph * 0.16); ctx.fill();
+      drawPowerIcon(k, x + ph / 2, y, ph * 0.42);
+      ctx.globalAlpha = 1;
+    });
     text('LV ' + (zoneIdx + 1), W - u * 0.8, u * 2.4, u * 0.6, 'right', '#9ff6ff');
+  }
+  if (toast && state == 'play') {
+    const P = POWERS[toast.type];
+    ctx.globalAlpha = Math.min(1, toast.t * 6, (1.6 - toast.t) * 3);
+    const y = H * 0.46 - toast.t * u * 0.8;
+    text(P.name + '!', W / 2, y, u * 1.3, 'center', P.col);
+    text(P.desc, W / 2, y + u * 1.2, u * 0.6);
+    ctx.globalAlpha = 1;
   }
   if (banner && banner.t < 3 && state == 'play') {
     ctx.globalAlpha = Math.min(1, banner.t * 3, (3 - banner.t) * 2);
@@ -792,7 +946,7 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // test hook
-window.__game = { get state() { return state; }, get ball() { return ball; }, get score() { return score; }, newGame, setState: s => state = s, warp: z => { ball.z = z; gen.z = undefined; rows.clear(); for (let k = Math.floor(z) - 6; k < Math.floor(z) + 4; k++) rows.set(k, { t: new Array(COLS).fill(0), gem: -1 }); gen.z = Math.floor(z) + 4; }, get zone() { return zoneIdx; }, get cp() { return checkpoint; }, get gems() { return gems; } };
+window.__game = { get state() { return state; }, get ball() { return ball; }, get score() { return score; }, newGame, setState: s => state = s, warp: z => { ball.z = z; gen.z = undefined; rows.clear(); for (let k = Math.floor(z) - 6; k < Math.floor(z) + 4; k++) rows.set(k, { t: new Array(COLS).fill(0), gem: -1 }); gen.z = Math.floor(z) + 4; }, get zone() { return zoneIdx; }, get cp() { return checkpoint; }, get gems() { return gems; }, give: k => { power[k] = POWERS[k].dur; }, get power() { return power; } };
 </script>
 </body>
 </html>
