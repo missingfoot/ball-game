@@ -150,6 +150,18 @@ function row(z) {
   if (!rows.has(z)) { let k = gen.z ?? 0; for (; k <= z; k++) if (!rows.has(k)) genRow(k); gen.z = k; }
   return rows.get(z);
 }
+// Highest floor anywhere under the ball's footprint (not just its centre), so
+// clipping the corner or edge of a hole doesn't drop you in. Tiles above the
+// ball (walls) don't count as support.
+const FOOT = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]];
+function supportH(x, z, y, r = 0.2) {
+  let best = null;
+  for (const [dx, dz] of FOOT) {
+    const h = tileH(x + dx * r, z + dz * r);
+    if (h !== null && h <= y + 0.05 && (best === null || h > best)) best = h;
+  }
+  return best;
+}
 function tileH(x, z) {
   const xi = Math.floor(x), zi = Math.floor(z);
   if (xi < 0 || xi >= COLS) return null;
@@ -296,7 +308,7 @@ function jumpLandsSafely(b) {
     z += SPEED * dt;
     const hf = tileH(x, z + R * 0.7);
     if (hf !== null && hf > y + 0.3) return false;
-    const gh = tileH(x, z), py = y;
+    const gh = supportH(x, z, y), py = y;
     vy -= GRAV * dt; y += vy * dt;
     if (gh !== null && y <= gh && py >= gh - 0.02 && vy <= 0) {
       // landed: need floor to stand on, and room to jump again before the next block
@@ -397,7 +409,7 @@ function update(dt) {
     }
 
     // gravity / ground
-    const gh = tileH(b.x, b.z);
+    const gh = supportH(b.x, b.z, b.y);
     const wasGround = b.ground;
     const prevY = b.y;
     b.vy -= GRAV * dt;
@@ -852,7 +864,7 @@ function drawBall() {
   const b = ball;
   if (b.z - cam.z < NEAR) return;
   // shadow
-  const gh = tileH(b.x, b.z);
+  const gh = supportH(b.x, b.z, b.y);
   if (gh !== null && b.y >= gh - 0.05) {
     const [sx, sy, s] = proj(b.x, gh, b.z);
     const hgt = b.y - gh;
