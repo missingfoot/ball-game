@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Marble Drift</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#140a32;touch-action:none;user-select:none;-webkit-user-select:none}
+  canvas{display:block;width:100vw;height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+// ---------------------------------------------------------------------------
+// Marble Drift — a pseudo-3D sky-road marble roller on a plain 2D canvas.
+// 3D = divide by distance. Curves = sideways/vertical push by distance².
+// ---------------------------------------------------------------------------
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+// ---------- helpers ----------
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const mix = (c1, c2, t) => `rgb(${lerp(c1[0], c2[0], t) | 0},${lerp(c1[1], c2[1], t) | 0},${lerp(c1[2], c2[2], t) | 0})`;
+const rnd = (a = 1, b = 0) => b + Math.random() * (a - b);
+
+// ---------- palette ----------
+const COL = {
+  skyTop: [18, 8, 48], skyMid: [92, 24, 110], skyLow: [255, 110, 92],
+  fog: [255, 128, 112],
+  topA: [255, 176, 140], topB: [255, 228, 204],
+  hiA: [255, 104, 150], hiB: [255, 182, 206],
+  side: [104, 38, 104], front: [150, 56, 124],
+  hiSide: [120, 28, 84], hiFront: [176, 44, 106],
+  ballDark: [6, 40, 96], ballLight: [225, 255, 255],
+  gem: [255, 236, 90],
+};
+
+// ---------- audio ----------
+let AC = null;
+function beep(freq, dur, type = 'square', vol = 0.06, slide = 0) {
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime;
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(AC.destination); o.start(t); o.stop(t + dur);
+  } catch (e) {}
+}
+
+// ---------- track ----------
+const COLS = 7;
+const DEPTH_BOTTOM = -1.3;      // bottom of every block
+let rows, gen;
+function resetTrack() {
+  rows = new Map();
+  gen = { lane: 3, prevLane: 3, mode: 'open', left: 0, i: 0, period: 7, gapLen: 1 };
+}
+function pickMode(d) {
+  const modes = [
+    ['open', 3], ['narrow', 1 + 2 * d], ['gapjump', 1 + 2 * d],
+    ['pillars', 1.5 + d], ['plateau', 0.6 + d], ['zigzag', 0.5 + 1.5 * d],
+  ];
+  let sum = modes.reduce((s, m) => s + m[1], 0), r = rnd(sum);
+  for (const m of modes) { if ((r -= m[1]) < 0) return m[0]; }
+  return 'open';
+}
+function genRow(z) {
+  const t = new Array(COLS).fill(0);
+  let gem = -1;
+  if (z < 26) { rows.set(z, { t, gem: z > 12 && z % 4 == 0 ? 3 : -1 }); return; }
+  const d = clamp((z - 26) / 1400, 0, 1);
+  const g = gen;
+  if (g.left <= 0) {
+    g.mode = pickMode(d); g.i = 0;
+    g.left = (g.mode == 'gapjump' ? 3 : 2) * 7 + (rnd(10) | 0);
+    g.period = 6 + (rnd(4) | 0);
+    g.gapLen = 1 + (d > 0.35 && rnd() < 0.5 ? 1 : 0) + (d > 0.75 && rnd() < 0.3 ? 1 : 0);
+    // short solid breather between modes
+    rows.set(z, { t, gem: -1 }); g.left--; return;
+  }
+  g.left--; g.i++;
+  g.prevLane = g.lane;
+  const moveP = g.mode == 'zigzag' ? 0.75 : 0.28;
+  if (rnd() < moveP) g.lane = clamp(g.lane + (rnd() < 0.5 ? -1 : 1), 0, COLS - 1);
+  const L = g.lane, P = g.prevLane;
+  const onPath = x => x == L || x == P;
+  switch (g.mode) {
+    case 'open':
+      for (let x = 0; x < COLS; x++) if (!onPath(x) && rnd() < 0.12 + 0.35 * d) t[x] = null;
+      break;
+    case 'narrow':
+    case 'zigzag':
+      for (let x = 0; x < COLS; x++) if (!onPath(x) && !(Math.abs(x - L) == 1 && rnd() < 0.5 - 0.4 * d)) t[x] = null;
+      break;
+    case 'gapjump': {
+      const k = g.i % g.period;
+      if (k >= g.period - g.gapLen) t.fill(null);
+      else for (let x = 0; x < COLS; x++) if (!onPath(x) && rnd() < 0.25 * d) t[x] = null;
+      g.lane = g.prevLane = L; // keep lane steady around gaps
+      break;
+    }
+    case 'pillars':
+      for (let x = 0; x < COLS; x++) if (!onPath(x) && rnd() < 0.16 + 0.22 * d) t[x] = rnd() < 0.2 ? null : 1;
+      break;
+    case 'plateau': {
+      const k = g.i % 16;
+      if (k >= 4 && k < 13) { t.fill(1); for (let x = 0; x < COLS; x++) if (!onPath(x) && rnd() < 0.3 * d) t[x] = null; }
+      else if (k == 13 && d > 0.3) t.fill(null);
+      g.lane = g.prevLane = L;
+      break;
+    }
+  }
+  if (t[L] !== null && rnd() < 0.14) gem = L;
+  rows.set(z, { t, gem });
+}
+function row(z) {
+  if (z < 0) return null;
+  if (!rows.has(z)) { let k = gen.z ?? 0; for (; k <= z; k++) if (!rows.has(k)) genRow(k); gen.z = k; }
+  return rows.get(z);
+}
+function tileH(x, z) {
+  const xi = Math.floor(x), zi = Math.floor(z);
+  if (xi < 0 || xi >= COLS) return null;
+  const r = row(zi); return r ? r.t[xi] : null;
+}
+
+// ---------- game state ----------
+const R = 0.3;              // ball radius
+const GRAV = 30, JUMP_V = 9.2;
+let newBest = false;
+let state = 'title', ball, cam, score, best = +(localStorage.marbleDriftBest || 0), gems, time, deadT, particles, shake, roll;
+function newGame() {
+  resetTrack();
+  ball = { x: 3.5, y: 0, z: 3, vx: 0, vy: 0, ground: true, coyote: 0, alive: true };
+  cam = { x: 3.5, y: 1.6, z: 0 };
+  score = 0; gems = 0; time = 0; deadT = 0; particles = []; shake = 0; roll = 0;
+}
+newGame();
+
+// ---------- input ----------
+const keys = {};
+let jumpBuf = 0, touchSteer = null;
+function pressStart() {
+  if (state == 'title') { state = 'play'; newGame(); beep(440, 0.15, 'triangle', 0.08, 440); return true; }
+  if (state == 'dead' && deadT > 0.7) { state = 'play'; newGame(); beep(440, 0.15, 'triangle', 0.08, 440); return true; }
+  return false;
+}
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['Space', 'ArrowUp', 'KeyW', 'Enter'].includes(e.code)) {
+    e.preventDefault();
+    if (!pressStart()) jumpBuf = 0.15;
+  }
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+cv.addEventListener('pointerdown', e => {
+  if (pressStart()) return;
+  touchSteer = { id: e.pointerId, sx: e.clientX, sy: e.clientY, bx: ball.x, t: performance.now(), moved: false, type: e.pointerType };
+  if (e.pointerType == 'mouse') jumpBuf = 0.15;
+});
+cv.addEventListener('pointermove', e => {
+  if (!touchSteer || touchSteer.id !== e.pointerId) return;
+  if (Math.abs(e.clientX - touchSteer.sx) > 12) touchSteer.moved = true;
+  if (touchSteer.sy - e.clientY > 40 && !touchSteer.swiped) { touchSteer.swiped = true; jumpBuf = 0.15; }
+});
+const endTouch = e => {
+  if (!touchSteer || touchSteer.id !== e.pointerId) return;
+  if (touchSteer.type != 'mouse' && !touchSteer.moved && !touchSteer.swiped && performance.now() - touchSteer.t < 250) jumpBuf = 0.15;
+  touchSteer = null;
+};
+cv.addEventListener('pointerup', endTouch);
+cv.addEventListener('pointercancel', endTouch);
+
+// ---------- update ----------
+function burst(x, y, z, col, n, spd = 3) {
+  for (let i = 0; i < n; i++) particles.push({ x, y, z, vx: rnd(spd, -spd), vy: rnd(spd * 1.5, 0), vz: rnd(spd, -spd) * 0.5, life: rnd(0.9, 0.4), col });
+}
+function die(kind) {
+  if (!ball.alive) return;
+  ball.alive = false; state = 'dead'; deadT = 0;
+  if (kind == 'crash') { shake = 0.4; burst(ball.x, ball.y + R, ball.z, COL.ballLight, 40, 5); ball.vy = 6; ball.vx *= -0.5; beep(120, 0.4, 'sawtooth', 0.09, -80); }
+  else beep(500, 0.9, 'triangle', 0.08, -440);
+  const s = Math.floor(score);
+  newBest = s > best;
+  if (newBest) { best = s; localStorage.marbleDriftBest = best; }
+}
+function update(dt) {
+  time += dt;
+  shake = Math.max(0, shake - dt);
+  if (state == 'dead') deadT += dt;
+  const b = ball;
+  const speed = state == 'title' ? 6 : Math.min(17, 7 + time * 0.12);
+
+  if (state == 'play') {
+    // steering
+    let inp = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
+    let tvx = inp * 7.5;
+    if (touchSteer && touchSteer.type != 'mouse' && touchSteer.cx !== undefined) {
+      const target = touchSteer.bx + (touchSteer.cx - touchSteer.sx) / Math.min(W, H) * 9;
+      tvx = clamp((target - b.x) * 12, -10, 10);
+    }
+    b.vx += (tvx - b.vx) * Math.min(1, dt * 14);
+    b.x += b.vx * dt;
+    b.z += speed * dt;
+    roll += speed * dt / R;
+
+    // jump
+    jumpBuf -= dt;
+    b.coyote -= dt;
+    if (jumpBuf > 0 && (b.ground || b.coyote > 0)) {
+      b.vy = JUMP_V; b.ground = false; b.coyote = 0; jumpBuf = 0;
+      beep(300, 0.18, 'square', 0.05, 500);
+    }
+
+    // walls: block tops higher than the ball's bottom = crash
+    const probe = [[b.x, b.z + R * 0.9], [b.x - R * 0.8, b.z], [b.x + R * 0.8, b.z]];
+    for (const [px, pz] of probe) {
+      const h = tileH(px, pz);
+      if (h !== null && h > b.y + 0.25) { die('crash'); break; }
+    }
+
+    // gravity / ground
+    const gh = tileH(b.x, b.z);
+    const wasGround = b.ground;
+    b.vy -= GRAV * dt;
+    b.y += b.vy * dt;
+    if (gh !== null && b.y <= gh && b.y > gh - 0.6 && b.vy <= 0) {
+      if (!wasGround && b.vy < -6) beep(90, 0.08, 'sine', 0.12);
+      b.y = gh; b.vy = 0; b.ground = true;
+    } else {
+      if (wasGround) b.coyote = 0.09;
+      b.ground = false;
+    }
+    if (b.y < -1.2) die('fall');
+
+    // gems
+    for (let zz = Math.floor(b.z) - 1; zz <= Math.floor(b.z) + 1; zz++) {
+      const r = row(zz);
+      if (r && r.gem >= 0) {
+        const gx = r.gem + 0.5, gz = zz + 0.5, gy = r.t[r.gem] + 0.6;
+        if (Math.hypot(gx - b.x, gz - b.z, gy - (b.y + R)) < 0.75) {
+          r.gem = -1; gems++; score += 25;
+          burst(gx, gy, gz, COL.gem, 18, 3);
+          beep(880 + gems % 5 * 110, 0.12, 'triangle', 0.07, 600);
+        }
+      }
+    }
+    score += speed * dt;
+  } else if (state == 'dead') {
+    b.z += speed * 0.4 * dt * Math.max(0, 1 - deadT);
+    b.x += b.vx * dt;
+    b.vy -= GRAV * dt; b.y += b.vy * dt;
+  } else {
+    // title: attract mode, ball rolls down the middle
+    b.z += speed * dt; roll += speed * dt / R;
+    b.x = 3.5 + Math.sin(time * 0.7) * 1.5;
+    const gh = tileH(b.x, b.z); b.y = gh ?? 0;
+  }
+
+  // camera follow
+  cam.z = b.z - 3.2;
+  cam.x = lerp(cam.x, lerp(3.5, b.x, 0.55), Math.min(1, dt * 5));
+  const camTargetY = Math.max(b.y, state == 'dead' ? -0.5 : 0) + 1.6;
+  cam.y = lerp(cam.y, camTargetY, Math.min(1, dt * 4));
+
+  for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt + speed * dt * 0.6; p.vy -= 12 * dt; p.life -= dt; }
+  particles = particles.filter(p => p.life > 0);
+
+  // prune old rows
+  if (rows.size > 300) for (const k of rows.keys()) if (k < cam.z - 5) rows.delete(k);
+}
+
+// ---------- projection ----------
+const DRAW = 48, NEAR = 0.35;
+let S = 1, HY = 0, CX = 0;
+function bendX(dz, zw) { const k = Math.max(0, dz - 3); return k * k * (0.011 * Math.sin(zw * 0.021) + 0.006 * Math.sin(zw * 0.057 + 1)); }
+function bendY(dz, zw) { const k = Math.max(0, dz - 3); return k * k * (0.004 + 0.007 * Math.sin(zw * 0.017 + 2)); }
+// returns [sx, sy, scale]
+function proj(x, y, z) {
+  const dz = Math.max(NEAR, z - cam.z);
+  const s = S / dz;
+  return [CX + (x - cam.x + bendX(dz, z)) * s, HY + (cam.y - y - bendY(dz, z)) * s, s];
+}
+
+// ---------- drawing ----------
+const stars = Array.from({ length: 90 }, () => [Math.random(), Math.random() * 0.6, Math.random() * 1.5 + 0.3, Math.random() * 6]);
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, mix(COL.skyTop, COL.skyTop, 0));
+  g.addColorStop(0.45, mix(COL.skyMid, COL.skyMid, 0));
+  g.addColorStop(0.8, mix(COL.skyLow, COL.skyLow, 0));
+  g.addColorStop(1, mix(COL.skyLow, COL.fog, 0.5));
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  for (const [sx, sy, sz, ph] of stars) {
+    ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(time * 1.3 + ph));
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(sx * W, sy * H, sz, sz);
+  }
+  ctx.globalAlpha = 1;
+  // striped sun
+  const sr = Math.min(W, H) * 0.2, sx = W * 0.5 + (cam.x - 3.5) * -6, sy = H * 0.5;
+  const sg = ctx.createLinearGradient(0, sy - sr, 0, sy + sr);
+  sg.addColorStop(0, '#fff6a8'); sg.addColorStop(0.55, '#ffb35c'); sg.addColorStop(1, '#ff4f7a');
+  ctx.save();
+  ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.clip();
+  ctx.fillStyle = sg; ctx.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 7; i++) {
+    const yy = sy + sr * (0.05 + i * 0.15), hh = sr * 0.02 * (i + 1);
+    ctx.fillRect(sx - sr, yy - ((time * 6) % (sr * 0.15)), sr * 2, hh);
+  }
+  ctx.restore();
+}
+function quad(a, b, c, d, fill) {
+  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill();
+}
+function drawRow(z) {
+  const r = row(z); if (!r) return;
+  const z0 = Math.max(z, cam.z + NEAR), z1 = z + 1;
+  if (z1 <= z0) return;
+  const fog = Math.pow(clamp((z0 - cam.z) / DRAW, 0, 1), 1.6);
+  const order = [];
+  for (let x = 0; x < COLS; x++) if (r.t[x] !== null) order.push(x);
+  order.sort((a, b) => Math.abs(b + 0.5 - cam.x) - Math.abs(a + 0.5 - cam.x));
+  for (const x of order) {
+    const h = r.t[x], hi = h > 0;
+    const tnl = proj(x, h, z0), tnr = proj(x + 1, h, z0), tfl = proj(x, h, z1), tfr = proj(x + 1, h, z1);
+    const bnl = proj(x, DEPTH_BOTTOM, z0), bnr = proj(x + 1, DEPTH_BOTTOM, z0), bfl = proj(x, DEPTH_BOTTOM, z1), bfr = proj(x + 1, DEPTH_BOTTOM, z1);
+    const sideC = mix(hi ? COL.hiSide : COL.side, COL.fog, fog);
+    if (tnl[0] > CX || tfl[0] > tnl[0] + 2) quad(tnl, tfl, bfl, bnl, sideC);
+    if (tnr[0] < CX || tfr[0] < tnr[0] - 2) quad(tnr, tfr, bfr, bnr, sideC);
+    quad(tnl, tnr, bnr, bnl, mix(hi ? COL.hiFront : COL.front, COL.fog, fog));
+    const chk = (x + z) & 1;
+    const top = hi ? (chk ? COL.hiA : COL.hiB) : (chk ? COL.topA : COL.topB);
+    quad(tnl, tnr, tfr, tfl, mix(top, COL.fog, fog));
+  }
+  // gem
+  if (r.gem >= 0 && state != 'title') {
+    const gy = r.t[r.gem] + 0.6 + Math.sin(time * 4 + z) * 0.08;
+    const [gx, gyy, s] = proj(r.gem + 0.5, gy, z + 0.5);
+    const sz = 0.22 * s, w = sz * Math.abs(Math.cos(time * 3 + z));
+    ctx.save();
+    ctx.globalAlpha = 1 - fog * 0.8;
+    ctx.shadowColor = '#ffe95a'; ctx.shadowBlur = sz * 0.8;
+    ctx.beginPath(); ctx.moveTo(gx, gyy - sz); ctx.lineTo(gx + w * 0.7 + 1, gyy); ctx.lineTo(gx, gyy + sz); ctx.lineTo(gx - w * 0.7 - 1, gyy); ctx.closePath();
+    ctx.fillStyle = mix(COL.gem, [255, 255, 255], 0.2 + 0.3 * Math.sin(time * 6)); ctx.fill();
+    ctx.restore();
+  }
+}
+function drawBall() {
+  const b = ball;
+  if (b.z - cam.z < NEAR) return;
+  // shadow
+  const gh = tileH(b.x, b.z);
+  if (gh !== null && b.y >= gh - 0.05) {
+    const [sx, sy, s] = proj(b.x, gh, b.z);
+    const hgt = b.y - gh;
+    ctx.fillStyle = `rgba(60,10,60,${0.35 / (1 + hgt * 1.5)})`;
+    ctx.beginPath(); ctx.ellipse(sx, sy, R * s * (1 + hgt * 0.3), R * s * 0.35, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  const [cx, cy, s] = proj(b.x, b.y + R, b.z);
+  const rad = R * s;
+  // stacked circles: each smaller, brighter, nudged toward the light
+  const N = 40;
+  for (let i = 0; i < N; i++) {
+    const t = i / N;
+    ctx.fillStyle = mix(COL.ballDark, COL.ballLight, t * t);
+    ctx.beginPath();
+    ctx.arc(cx - rad * 0.38 * t, cy - rad * 0.42 * t, rad * (1 - t * 0.92), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // rolling stripe so you can see the spin
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.clip();
+  ctx.globalAlpha = 0.18; ctx.fillStyle = '#04122e';
+  const ph = (roll % (Math.PI * 2)) / (Math.PI * 2);
+  for (let k = -1; k <= 1; k++) {
+    const yy = cy + rad * Math.sin((ph + k * 0.5) * Math.PI * 2 - Math.PI / 2) ;
+    const vis = Math.cos((ph + k * 0.5) * Math.PI * 2 - Math.PI / 2);
+    if (vis > 0) ctx.fillRect(cx - rad, yy - rad * 0.08 * vis, rad * 2, rad * 0.16 * vis);
+  }
+  ctx.restore();
+}
+function drawParticles() {
+  for (const p of particles) {
+    if (p.z - cam.z < NEAR) continue;
+    const [x, y, s] = proj(p.x, p.y, p.z);
+    ctx.globalAlpha = clamp(p.life * 2, 0, 1);
+    ctx.fillStyle = mix(p.col, p.col, 0);
+    const sz = Math.max(1.5, 0.06 * s);
+    ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
+  }
+  ctx.globalAlpha = 1;
+}
+function text(str, x, y, size, align = 'center', col = '#fff') {
+  ctx.font = `900 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(40,0,50,0.55)'; ctx.fillText(str, x + size * 0.06, y + size * 0.08);
+  ctx.fillStyle = col; ctx.fillText(str, x, y);
+}
+function draw() {
+  S = Math.min(H * 0.72, W * 0.95);
+  CX = W / 2;
+  HY = H * 0.74 - S * 1.6 / 3.2;
+  ctx.save();
+  if (shake > 0) ctx.translate(rnd(-1, 1) * shake * 20, rnd(-1, 1) * shake * 20);
+  drawSky();
+  const zc = Math.floor(cam.z), zb = Math.floor(ball.z);
+  for (let z = zc + DRAW; z > zb; z--) drawRow(z);
+  const ballBelow = ball.y < -0.05;   // fell into a hole: tiles of its own row go in front
+  if (!ballBelow) drawRow(zb);
+  drawBall();
+  if (ballBelow) drawRow(zb);
+  for (let z = zb - 1; z >= zc; z--) drawRow(z);
+  drawParticles();
+  ctx.restore();
+
+  const u = Math.min(W, H) / 20;
+  if (state != 'title') {
+    text(Math.floor(score), u * 0.8, u * 1.2, u * 1.3, 'left');
+    text('◆ ' + gems, u * 0.8, u * 2.5, u * 0.8, 'left', '#ffe95a');
+    text('BEST ' + best, W - u * 0.8, u * 1.2, u * 0.8, 'right');
+  }
+  if (state == 'title') {
+    text('MARBLE', W / 2, H * 0.2, u * 2.4);
+    text('DRIFT', W / 2, H * 0.2 + u * 2.4, u * 2.4, 'center', '#9ff6ff');
+    if (best) text('BEST ' + best, W / 2, H * 0.2 + u * 4.3, u * 0.8);
+    const blink = (time * 2 | 0) % 2;
+    if (blink) text('PRESS SPACE OR TAP TO ROLL', W / 2, H * 0.5, u * 0.75);
+    text('← → / A D  steer    SPACE / CLICK  jump', W / 2, H * 0.94, u * 0.5, 'center', '#ffd9e6');
+    text('touch: drag to steer, tap or swipe up to jump', W / 2, H * 0.94 + u * 0.75, u * 0.5, 'center', '#ffd9e6');
+  }
+  if (state == 'dead' && deadT > 0.5) {
+    ctx.fillStyle = `rgba(20,6,40,${Math.min(0.5, (deadT - 0.5))})`; ctx.fillRect(0, 0, W, H);
+    text('GAME OVER', W / 2, H * 0.36, u * 2);
+    text(Math.floor(score) + ' pts', W / 2, H * 0.36 + u * 2.2, u * 1.1, 'center', '#9ff6ff');
+    if (newBest) text('NEW BEST!', W / 2, H * 0.36 + u * 3.6, u * 0.9, 'center', '#ffe95a');
+    if (deadT > 0.7 && (time * 2 | 0) % 2) text('SPACE / TAP TO RETRY', W / 2, H * 0.66, u * 0.75);
+  }
+}
+
+// track drag position for touch steering
+cv.addEventListener('pointermove', e => { if (touchSteer && touchSteer.id === e.pointerId) touchSteer.cx = e.clientX; });
+
+// ---------- loop ----------
+let last = performance.now(), acc = 0;
+const STEP = 1 / 120;
+function frame(now) {
+  acc += Math.min(0.1, (now - last) / 1000); last = now;
+  while (acc >= STEP) { update(STEP); acc -= STEP; }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// test hook
+window.__game = { get state() { return state; }, get ball() { return ball; }, get score() { return score; }, newGame, setState: s => state = s };
+</script>
+</body>
+</html>

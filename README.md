@@ -1,0 +1,16 @@
+# Marble Drift
+
+A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file with no engine or WebGL, just a 2D canvas.
+
+**Play:** open `index.html` in a browser.
+
+- **Steer:** ← → or A / D (touch: drag)
+- **Jump:** Space / W / ↑ / click (touch: tap or swipe up)
+- Jump over gaps, steer around or hop onto pink pillars, and collect ◆ gems for +25 points. The ball keeps speeding up.
+
+## How it draws 3D
+
+- **Perspective:** screen position = world position × `S / distance`.
+- **Curves:** the track data is a straight 7-wide grid. Each point is pushed sideways and up by `distance²` times a slowly changing sine before drawing, so the road bends and climbs into the sky.
+- **Blocks:** each tile is drawn as a top face plus front and side faces that hang below it, drawn far to near.
+- **Marble:** 40 stacked circles, each smaller, brighter and nudged toward the light, with no lighting math.
