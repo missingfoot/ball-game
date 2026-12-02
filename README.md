@@ -6,8 +6,9 @@ A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file
 
 - **Steer:** ← → or A / D (touch: drag)
 - **Jump:** Space / W / ↑ / click (touch: tap or swipe up)
-- Jump over gaps, steer around or hop onto raised pillars, and collect ◆ gems for +25 points. The ball keeps speeding up.
+- Jump over gaps, steer around or hop onto raised pillars, and collect ◆ gems for +25 points. The ball rolls at a constant speed; the track gets harder the further you go.
 - Every 260 tiles you reach a new level, each with its own sky, weather and road colours: Sunset, Dusk (the sun sets), Moonlight (the moon rises, shooting stars), Thunderstorm (rain and lightning), Aurora, Deep Space (planets and nebulae) and Dawn (the sun rises). After Dawn it loops back to Sunset.
+- If you crash, you retry from the start of the level you reached, with the score you had when you got there. Press R, or tap the bottom of the game-over screen, to restart from level 1.
 
 ## How it draws 3D
 

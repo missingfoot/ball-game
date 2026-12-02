@@ -83,7 +83,7 @@ function pickMode(d) {
 function genRow(z) {
   const t = new Array(COLS).fill(0);
   let gem = -1;
-  if (z < 26) { rows.set(z, { t, gem: z > 12 && z % 4 == 0 ? 3 : -1 }); return; }
+  if (z < 26 || z < gen.safeUntil) { rows.set(z, { t, gem: z > 12 && z % 4 == 0 ? 3 : -1 }); return; }
   const d = clamp((z - 26) / 1400, 0, 1);
   const g = gen;
   if (g.left <= 0) {
@@ -141,26 +141,35 @@ function tileH(x, z) {
 }
 
 // ---------- game state ----------
-const R = 0.3;              // ball radius
+const R = 0.22;             // ball radius
+const SPEED = 10;           // constant forward speed (tiles per second)
 const GRAV = 30, JUMP_V = 9.2;
 let newBest = false;
 function loadBest() { try { return +(localStorage.marbleDriftBest || 0); } catch (e) { return 0; } }
 function saveBest(v) { try { localStorage.marbleDriftBest = v; } catch (e) {} }
 let state = 'title', ball, cam, score, best = loadBest(), gems, time, deadT, particles, shake, roll, rollSide = 0;
-function newGame() {
+// checkpoint: the start of the furthest level reached this run
+let checkpoint = { lvl: 0, score: 0, gems: 0 };
+function newGame(cp = { lvl: 0, score: 0, gems: 0 }) {
   resetTrack();
-  ball = { x: 3.5, y: 0, z: 3, vx: 0, vy: 0, ground: true, coyote: 0, alive: true };
-  cam = { x: 3.5, y: 1.6, z: 0 };
-  score = 0; gems = 0; time = 0; deadT = 0; particles = []; shake = 0; roll = 0; rollSide = 0;
-  zoneIdx = 0; banner = { lvl: 1, name: ZONES[0].name, t: 0 }; shooters = []; lightning.flash = 0;
+  const startZ = 3 + ZLEN * cp.lvl;
+  if (cp.lvl > 0) { gen.z = Math.floor(startZ) - 8; gen.safeUntil = Math.floor(startZ) + 22; }
+  ball = { x: 3.5, y: 0, z: startZ, vx: 0, vy: 0, ground: true, coyote: 0, alive: true };
+  cam = { x: 3.5, y: 1.6, z: startZ - 3.2 };
+  score = cp.score; gems = cp.gems; time = 0; deadT = 0; particles = []; shake = 0; roll = 0; rollSide = 0;
+  zoneIdx = cp.lvl; banner = { lvl: cp.lvl + 1, name: ZONES[cp.lvl % ZONES.length].name, t: 0 }; shooters = []; lightning.flash = 0;
+  checkpoint = { ...cp };
 }
 
 // ---------- input ----------
 const keys = {};
 let jumpBuf = 0, touchSteer = null;
-function pressStart() {
+function pressStart(fromScratch = false) {
   if (state == 'title') { state = 'play'; newGame(); beep(440, 0.15, 'triangle', 0.08, 440); return true; }
-  if (state == 'dead' && deadT > 0.7) { state = 'play'; newGame(); beep(440, 0.15, 'triangle', 0.08, 440); return true; }
+  if (state == 'dead' && deadT > 0.7) {
+    state = 'play'; newGame(fromScratch ? undefined : checkpoint);
+    beep(440, 0.15, 'triangle', 0.08, 440); return true;
+  }
   return false;
 }
 addEventListener('keydown', e => {
@@ -169,11 +178,12 @@ addEventListener('keydown', e => {
     e.preventDefault();
     if (!pressStart()) jumpBuf = 0.15;
   }
+  if (e.code == 'KeyR' && state == 'dead') pressStart(true);
   if (e.code.startsWith('Arrow')) e.preventDefault();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 cv.addEventListener('pointerdown', e => {
-  if (pressStart()) return;
+  if (pressStart(state == 'dead' && e.clientY > H * 0.8)) return;
   touchSteer = { id: e.pointerId, sx: e.clientX, sy: e.clientY, bx: ball.x, t: performance.now(), moved: false, type: e.pointerType };
   if (e.pointerType == 'mouse') jumpBuf = 0.15;
 });
@@ -211,7 +221,7 @@ function update(dt) {
   shake = Math.max(0, shake - dt);
   if (state == 'dead') deadT += dt;
   const b = ball;
-  const speed = state == 'title' ? 6 : Math.min(17, 7 + time * 0.12);
+  const speed = state == 'title' ? 6 : SPEED;
 
   if (state == 'play') {
     // steering
@@ -236,18 +246,25 @@ function update(dt) {
     }
 
     // walls: block tops higher than the ball's bottom = crash
-    const probe = [[b.x, b.z + R * 0.9], [b.x - R * 0.8, b.z], [b.x + R * 0.8, b.z]];
+    // (side probes are inset so grazing a block's corner doesn't count)
+    const probe = [[b.x, b.z + R * 0.7], [b.x - R * 0.5, b.z], [b.x + R * 0.5, b.z]];
     for (const [px, pz] of probe) {
       const h = tileH(px, pz);
-      if (h !== null && h > b.y + 0.25) { die('crash'); break; }
+      if (h !== null && h > b.y + 0.3) { die('crash'); break; }
+    }
+    // dropped into a hole and reached its far edge: you're not getting out
+    if (b.alive && b.y < -0.04) {
+      const h = tileH(b.x, b.z + R * 0.7);
+      if (h !== null && h > b.y + 0.02) { die('fall'); b.vx = 0; b.stuck = true; }
     }
 
     // gravity / ground
     const gh = tileH(b.x, b.z);
     const wasGround = b.ground;
+    const prevY = b.y;
     b.vy -= GRAV * dt;
     b.y += b.vy * dt;
-    if (gh !== null && b.y <= gh && b.y > gh - 0.6 && b.vy <= 0) {
+    if (gh !== null && b.y <= gh && prevY >= gh - 0.02 && b.vy <= 0) {
       if (!wasGround && b.vy < -6) beep(90, 0.08, 'sine', 0.12);
       b.y = gh; b.vy = 0; b.ground = true;
     } else {
@@ -270,7 +287,7 @@ function update(dt) {
     }
     score += speed * dt;
   } else if (state == 'dead') {
-    b.z += speed * 0.4 * dt * Math.max(0, 1 - deadT);
+    if (!b.stuck) b.z += speed * 0.4 * dt * Math.max(0, 1 - deadT);
     b.x += b.vx * dt;
     b.vy -= GRAV * dt; b.y += b.vy * dt;
   } else {
@@ -356,6 +373,7 @@ function updateZones() {
   }
   if (state == 'play' && idx > zoneIdx) {
     banner = { lvl: idx + 1, name: ZONES[idx % ZONES.length].name, t: 0 };
+    checkpoint = { lvl: idx, score, gems };
     [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.18, 'triangle', 0.06), i * 90));
   }
   zoneIdx = idx;
@@ -742,7 +760,10 @@ function draw() {
     text('GAME OVER', W / 2, H * 0.36, u * 2);
     text(Math.floor(score) + ' pts', W / 2, H * 0.36 + u * 2.2, u * 1.1, 'center', '#9ff6ff');
     if (newBest) text('NEW BEST!', W / 2, H * 0.36 + u * 3.6, u * 0.9, 'center', '#ffe95a');
-    if (deadT > 0.7 && (time * 2 | 0) % 2) text('SPACE / TAP TO RETRY', W / 2, H * 0.66, u * 0.75);
+    if (deadT > 0.7) {
+      if ((time * 2 | 0) % 2) text('SPACE / TAP: RETRY LEVEL ' + (checkpoint.lvl + 1), W / 2, H * 0.62, u * 0.75);
+      if (checkpoint.lvl > 0) text('R / tap here: restart from level 1', W / 2, H * 0.88, u * 0.6, 'center', '#ffd9e6');
+    }
   }
 }
 
@@ -762,7 +783,7 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // test hook
-window.__game = { get state() { return state; }, get ball() { return ball; }, get score() { return score; }, newGame, setState: s => state = s, warp: z => { ball.z = z; gen.z = undefined; rows.clear(); for (let k = Math.floor(z) - 6; k < Math.floor(z) + 4; k++) rows.set(k, { t: new Array(COLS).fill(0), gem: -1 }); gen.z = Math.floor(z) + 4; }, get zone() { return zoneIdx; } };
+window.__game = { get state() { return state; }, get ball() { return ball; }, get score() { return score; }, newGame, setState: s => state = s, warp: z => { ball.z = z; gen.z = undefined; rows.clear(); for (let k = Math.floor(z) - 6; k < Math.floor(z) + 4; k++) rows.set(k, { t: new Array(COLS).fill(0), gem: -1 }); gen.z = Math.floor(z) + 4; }, get zone() { return zoneIdx; }, get cp() { return checkpoint; }, get gems() { return gems; } };
 </script>
 </body>
 </html>
