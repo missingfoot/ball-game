@@ -146,12 +146,12 @@ const GRAV = 30, JUMP_V = 9.2;
 let newBest = false;
 function loadBest() { try { return +(localStorage.marbleDriftBest || 0); } catch (e) { return 0; } }
 function saveBest(v) { try { localStorage.marbleDriftBest = v; } catch (e) {} }
-let state = 'title', ball, cam, score, best = loadBest(), gems, time, deadT, particles, shake, roll;
+let state = 'title', ball, cam, score, best = loadBest(), gems, time, deadT, particles, shake, roll, rollSide = 0;
 function newGame() {
   resetTrack();
   ball = { x: 3.5, y: 0, z: 3, vx: 0, vy: 0, ground: true, coyote: 0, alive: true };
   cam = { x: 3.5, y: 1.6, z: 0 };
-  score = 0; gems = 0; time = 0; deadT = 0; particles = []; shake = 0; roll = 0;
+  score = 0; gems = 0; time = 0; deadT = 0; particles = []; shake = 0; roll = 0; rollSide = 0;
 }
 newGame();
 
@@ -220,8 +220,9 @@ function update(dt) {
     }
     b.vx += (tvx - b.vx) * Math.min(1, dt * 14);
     b.x += b.vx * dt;
+    if (b.ground) rollSide -= b.vx * dt / R;
     b.z += speed * dt;
-    roll += speed * dt / R;
+    roll += speed * dt / R * 0.4; // visual spin, slowed to avoid strobing
 
     // jump
     jumpBuf -= dt;
@@ -271,7 +272,7 @@ function update(dt) {
     b.vy -= GRAV * dt; b.y += b.vy * dt;
   } else {
     // title: attract mode, ball rolls down the middle
-    b.z += speed * dt; roll += speed * dt / R;
+    b.z += speed * dt; roll += speed * dt / R * 0.4; // visual spin, slowed to avoid strobing
     b.x = 3.5 + Math.sin(time * 0.7) * 1.5;
     const gh = tileH(b.x, b.z); b.y = gh ?? 0;
   }
@@ -389,18 +390,42 @@ function drawBall() {
     ctx.arc(cx - rad * 0.38 * t, cy - rad * 0.42 * t, rad * (1 - t * 0.92), 0, Math.PI * 2);
     ctx.fill();
   }
-  // rolling stripe so you can see the spin
+  // marble swirl spots: points on the sphere, rotated by the roll, drawn foreshortened
   ctx.save();
   ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.clip();
-  ctx.globalAlpha = 0.18; ctx.fillStyle = '#04122e';
-  const ph = (roll % (Math.PI * 2)) / (Math.PI * 2);
-  for (let k = -1; k <= 1; k++) {
-    const yy = cy + rad * Math.sin((ph + k * 0.5) * Math.PI * 2 - Math.PI / 2) ;
-    const vis = Math.cos((ph + k * 0.5) * Math.PI * 2 - Math.PI / 2);
-    if (vis > 0) ctx.fillRect(cx - rad, yy - rad * 0.08 * vis, rad * 2, rad * 0.16 * vis);
+  const ca = Math.cos(roll), sa = Math.sin(roll), cb = Math.cos(rollSide), sb = Math.sin(rollSide);
+  for (const [px, py, pz, pr, light] of SPOTS) {
+    // roll forward: rotate around x axis
+    let y = py * ca - pz * sa, z = py * sa + pz * ca, x = px;
+    // roll sideways: rotate around the forward (z) axis
+    const x2 = x * cb - y * sb; y = x * sb + y * cb; x = x2;
+    const face = -z;                  // 1 = facing camera, 0 = on the edge
+    if (face <= 0.05) continue;
+    const sx = cx + x * rad, sy = cy - y * rad;
+    const ang = Math.atan2(sy - cy, sx - cx);
+    ctx.globalAlpha = Math.min(1, face * 1.6) * (light ? 0.35 : 0.3);
+    ctx.fillStyle = light ? '#bff8ff' : '#021a44';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, pr * rad * face, pr * rad, ang, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
+  // re-apply the specular highlight on top so the spots sit under the gloss
+  const hl = ctx.createRadialGradient(cx - rad * 0.38, cy - rad * 0.42, 0, cx - rad * 0.38, cy - rad * 0.42, rad * 0.5);
+  hl.addColorStop(0, 'rgba(255,255,255,0.85)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hl;
+  ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill();
 }
+// fixed spots on the unit sphere: [x, y, z, size, light?]
+const SPOTS = (() => {
+  const out = [], n = 14;
+  for (let i = 0; i < n; i++) {
+    // golden-spiral spread so they're evenly placed
+    const y = 1 - (i + 0.5) / n * 2, r = Math.sqrt(1 - y * y), t = i * 2.39996;
+    out.push([Math.cos(t) * r, y, Math.sin(t) * r, 0.16 + (i * 7 % 5) * 0.03, i % 3 == 0]);
+  }
+  return out;
+})();
 function drawParticles() {
   for (const p of particles) {
     if (p.z - cam.z < NEAR) continue;
