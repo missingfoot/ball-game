@@ -6,7 +6,8 @@
 <title>Marble Drift</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#140a32;touch-action:none;user-select:none;-webkit-user-select:none}
-  canvas{display:block;width:100vw;height:100vh}
+  canvas{display:block;width:100vw;height:100vh;height:100dvh;-webkit-tap-highlight-color:transparent}
+  html,body{overscroll-behavior:none;-webkit-touch-callout:none}
 </style>
 </head>
 <body>
@@ -22,11 +23,14 @@ const ctx = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1;
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
-  W = innerWidth; H = innerHeight;
+  const r = cv.getBoundingClientRect();
+  W = Math.round(r.width) || innerWidth; H = Math.round(r.height) || innerHeight;
   cv.width = W * DPR; cv.height = H * DPR;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 200));
+if (window.ResizeObserver) new ResizeObserver(resize).observe(cv);
+resize();
 
 // ---------- helpers ----------
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -140,7 +144,9 @@ function tileH(x, z) {
 const R = 0.3;              // ball radius
 const GRAV = 30, JUMP_V = 9.2;
 let newBest = false;
-let state = 'title', ball, cam, score, best = +(localStorage.marbleDriftBest || 0), gems, time, deadT, particles, shake, roll;
+function loadBest() { try { return +(localStorage.marbleDriftBest || 0); } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.marbleDriftBest = v; } catch (e) {} }
+let state = 'title', ball, cam, score, best = loadBest(), gems, time, deadT, particles, shake, roll;
 function newGame() {
   resetTrack();
   ball = { x: 3.5, y: 0, z: 3, vx: 0, vy: 0, ground: true, coyote: 0, alive: true };
@@ -195,7 +201,7 @@ function die(kind) {
   else beep(500, 0.9, 'triangle', 0.08, -440);
   const s = Math.floor(score);
   newBest = s > best;
-  if (newBest) { best = s; localStorage.marbleDriftBest = best; }
+  if (newBest) { best = s; saveBest(best); }
 }
 function update(dt) {
   time += dt;
