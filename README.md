@@ -12,7 +12,7 @@ A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file
 
 ## Power-ups
 
-Glowing orbs on the safe path, about every 80–140 tiles. A timer bar at the top shows how long each one has left, and it blinks in the last 2 seconds.
+Glowing orbs on the safe path, about every 80–140 tiles. A timer bar under the ball shows how long each one has left, and it blinks in the last 2 seconds.
 
 - **Auto-jump** (green, 6 s, rare): spots holes and blocks ahead and jumps for you, timing the jump so you land safely. You still steer.
 - **Smash** (orange, 8 s): crash straight through raised blocks. Holes still kill you.

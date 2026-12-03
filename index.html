@@ -860,6 +860,7 @@ function drawPowerIcon(type, x, y, r, alpha = 1, glowing = false) {
   }
   ctx.restore();
 }
+let ballAnchor = null;
 function drawBall() {
   const b = ball;
   if (b.z - cam.z < NEAR) return;
@@ -873,6 +874,9 @@ function drawBall() {
   }
   const [cx, cy, s] = proj(b.x, b.y + R, b.z);
   const rad = R * s;
+  // where the timer pills go: just under the ball, anchored to its ground spot
+  { const gy = gh ?? Math.min(b.y, 0), [ax, ay, as] = proj(b.x, gy, b.z);
+    ballAnchor = { x: ballAnchor ? lerp(ballAnchor.x, ax, 0.35) : ax, y: ballAnchor ? lerp(ballAnchor.y, ay + R * as * 0.6, 0.35) : ay + R * as * 0.6 }; }
   if (power.smash > 0) glow(cx, cy, rad * (2.2 + 0.3 * Math.sin(time * 30)), '255,120,40', 0.6 * fadeP('smash'));
   if (power.autojump > 0 && gh !== null) {   // green pad ring under the ball
     const [gx, gy, gs] = proj(b.x, gh, b.z);
@@ -996,12 +1000,14 @@ function draw() {
     text(Math.floor(score), u * 0.8, u * 1.2, u * 1.3, 'left');
     text('◆ ' + gems, u * 0.8, u * 2.5, u * 0.8, 'left', '#ffe95a');
     text('BEST ' + best, W - u * 0.8, u * 1.2, u * 0.8, 'right');
-    // active power-up timers, centred under the top edge
-    const act = state == 'play' ? POWER_TYPES.filter(k => power[k] > 0) : [];
-    const ph = Math.max(u * 1.1, 30), bw = ph * 3.2, gap = ph * 0.35;
-    const x0 = W / 2 - (act.length * bw + (act.length - 1) * gap) / 2;
+    // active power-up timers, riding just under the ball
+    const act = state == 'play' && ballAnchor ? POWER_TYPES.filter(k => power[k] > 0) : [];
+    const ph = Math.max(u * 0.9, 24), bw = ph * 2.7, gap = ph * 0.25;
+    const tw = act.length * bw + (act.length - 1) * gap;
+    const x0 = clamp(ballAnchor ? ballAnchor.x - tw / 2 : 0, u * 0.5, W - u * 0.5 - tw);
+    const yRow = clamp(ballAnchor ? ballAnchor.y + ph * 0.9 : 0, 0, H - ph * 0.8);
     act.forEach((k, i) => {
-      const P = POWERS[k], x = x0 + i * (bw + gap), y = u * 3.6 + ph * 0.2, f = power[k] / P.dur;
+      const P = POWERS[k], x = x0 + i * (bw + gap), y = yRow, f = power[k] / P.dur;
       ctx.globalAlpha = power[k] > 2 ? 1 : 0.4 + 0.6 * ((time * 8 | 0) % 2);
       ctx.fillStyle = 'rgba(20,6,40,0.55)';
       ctx.beginPath(); ctx.roundRect(x, y - ph / 2, bw, ph, ph / 2); ctx.fill();
