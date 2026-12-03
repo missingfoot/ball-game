@@ -46,6 +46,8 @@ The track is random, but the generator guarantees a path a human can follow:
 - The safe lane moves one column at a time and holds for a few rows between moves.
 - Full-width gaps always leave enough floor after them to land and jump again.
 - Every section ends on solid floor, followed by a short stretch of plain floor.
+- The safe lane (and the gems on it) wanders towards a new column each section, away from the far edges, so you keep moving across the road.
+- Tall blocks come up regularly: hurdle rows across open and narrow sections, more pillar and plateau sections, and never more than ~60 rows without some.
 
 `node tools/fairness-check.js` (needs Playwright) generates tracks and searches them with human-like limits: a decision every 0.1 s, slower steering and a hitbox margin. It reports any section that can't be passed.
 
