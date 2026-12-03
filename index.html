@@ -709,41 +709,6 @@ function starSprite(spikes) {
   return c;
 }
 const STAR_GLOW = starSprite(false), STAR_FLARE = starSprite(true);
-// aurora: faint glow bands plus shimmering vertical light curtains.
-// Old-school: each colour's curtain is rendered ONCE into a small texture; every frame the band is
-// laid down as thin vertical slices of it, each slice shifted to follow the wave and dimmed/stretched
-// to ripple. A few hundred tiny image copies instead of re-stroking and re-filling paths.
-const AUR_COLS = ['80,255,170', '90,200,255', '190,120,255'], AUR_TW = 256, AUR_TH = 128, AUR_SL = 5;
-const AUR_TEX = AUR_COLS.map((rgb, k) => {
-  const c = document.createElement('canvas'); c.width = AUR_TW * 2; c.height = AUR_TH;
-  const g = c.getContext('2d');
-  const prof = g.createLinearGradient(0, 0, 0, AUR_TH);
-  prof.addColorStop(0, `rgba(${rgb},0)`); prof.addColorStop(0.18, `rgba(${rgb},0.5)`); prof.addColorStop(0.55, `rgba(${rgb},0.2)`); prof.addColorStop(1, `rgba(${rgb},0)`);
-  // soft base band across the whole texture, then rays on top
-  const base = g.createLinearGradient(0, 0, 0, AUR_TH);
-  base.addColorStop(0, `rgba(${rgb},0)`); base.addColorStop(0.25, `rgba(${rgb},0.16)`); base.addColorStop(0.6, `rgba(${rgb},0.06)`); base.addColorStop(1, `rgba(${rgb},0)`);
-  g.fillStyle = base; g.fillRect(0, 0, c.width, AUR_TH);
-  g.fillStyle = prof;
-  // rays: thin vertical lines of varied brightness and length (texture is 2x wide for sharpness)
-  for (let x = 0; x < AUR_TW; x += 4) { g.globalAlpha = 0.35 + 0.65 * Math.random(); g.fillRect(x * 2, 0, 5, AUR_TH * (0.75 + 0.25 * Math.random())); }
-  return c;
-});
-function drawAurora(a) {
-  if (a < 0.01) return;
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (let k = 0; k < 3; k++) {
-    const tex = AUR_TEX[k], off = k * 88;
-    for (let x = 0; x < W; x += AUR_SL) {
-      const xc = x + AUR_SL / 2;
-      const y0 = H * (0.08 + 0.06 * k) + Math.sin(xc / W * 6 + time * 0.25 + k * 2) * H * 0.05 + Math.sin(xc / W * 13 - time * 0.4 + k) * H * 0.02;
-      const hgt = H * (0.13 + 0.06 * Math.sin(xc / W * 9 + time * 0.3 + k * 1.7));
-      const sh = 0.5 + 0.5 * Math.sin(xc * 0.045 + time * 1.1 + k * 3) * Math.sin(xc * 0.011 - time * 0.35 + k);
-      ctx.globalAlpha = a * (0.3 + 0.7 * sh);
-      ctx.drawImage(tex, ((x + off) % AUR_TW) * 2, 0, AUR_SL * 2, AUR_TH, x, y0, AUR_SL, hgt * (1.1 + 0.4 * sh));
-    }
-  }
-  ctx.restore();
-}
 // Low-resolution sky buffer (1/4 size): backdrops and blooms are smooth, so they are composed small
 // and stretched to the screen in one copy.
 const skyLo = document.createElement('canvas'), slc = skyLo.getContext('2d'), SKY_DIV = 4;
@@ -837,17 +802,46 @@ function sunSprite(core) {
   });
 }
 const SUN_CORE = sunSprite([255, 231, 102]), DAWN_CORE = sunSprite([255, 242, 168]);
-// moon: a lit sphere with darker "seas" and craters from noise, plus an icy rim glow
+// moon: a plain, pure white disc with an icy rim glow
 const MOON_CORE = bake(192, 192, (u, v, o) => {
-  const dx = (u - 0.5) * 2.7, dy = (v - 0.5) * 2.7, r = Math.hypot(dx, dy);
-  if (r < 1) {
-    const nz = Math.sqrt(1 - r * r), lit = clamp(-0.35 * dx - 0.3 * dy + 0.89 * nz, 0, 1);
-    const seas = sstep(0.5, 0.7, fbm(dx * 2.2 + 3, dy * 2.2, 64, 4)), crat = sstep(0.55, 0.75, fbm(dx * 9, dy * 9 + 5, 256, 3));
-    const k = (0.84 + 0.16 * lit) * (1 - 0.13 * seas - 0.07 * crat);
-    o[0] = 255 * k - 28 * (1 - k); o[1] = 255 * k - 14 * (1 - k); o[2] = 255;
-    const e = clamp((1 - r) * 96, 0, 1); o[3] = 255 * e + (1 - e) * 125;
-  } else { const g = 0.5 * Math.exp(-(r - 1) * 6); o[0] = 200; o[1] = 222; o[2] = 255; o[3] = 255 * g; }
+  const r = Math.hypot(u - 0.5, v - 0.5) * 2.7;
+  if (r < 1) { const e = clamp((1 - r) * 96, 0, 1); o[0] = o[1] = o[2] = 255; o[3] = 255 * e + (1 - e) * 125; }
+  else { const g = 0.5 * Math.exp(-(r - 1) * 6); o[0] = 200; o[1] = 222; o[2] = 255; o[3] = 255 * g; }
 });
+// aurora: rendered once as a very long, low-resolution curtain (it wraps around sideways), then
+// squeezed onto the screen and drifted. The squeeze + soft upscaling gives smooth, blurry light,
+// like the clouds, instead of crisp lines. Two layers drift at different speeds and gently breathe.
+function auroraBake(seed, hueShift) {
+  const PX = 8, tmp = [0, 0, 0];
+  const G = [80, 255, 170], T = [70, 200, 230], P = [190, 120, 255];
+  return bake(1024, 128, (u, v, o) => {
+    const x = u * PX;
+    const edge = 0.7 + 0.32 * (fbm(x * 0.6, seed, Math.round(PX * 0.6), 3) - 0.5);   // wavy lower edge
+    const hgt = 0.38 + 0.3 * fbm(x * 0.8 + 3, seed + 5, Math.round(PX * 0.8), 3);
+    const t = (edge - v) / hgt;                                                       // 0 at edge, 1 at top
+    const body = sstep(-0.08, 0.06, t) * Math.exp(-Math.max(0, t) * 2.3);
+    const rays = 0.55 + 0.45 * fbm(x * 5, v * 0.7 + seed * 3, PX * 5, 3);               // soft vertical streaks
+    const halo = 0.22 * Math.exp(-(((v - edge + 0.12) / 0.3) ** 2));                  // broad glow around it
+    const I = clamp(body * rays + halo, 0, 1);
+    if (t < 0.5) mixc(G, T, Math.max(0, t) * 2 * (0.6 + hueShift), tmp); else mixc(T, P, Math.min(1, (t - 0.5) * 2), tmp);
+    o[0] = tmp[0]; o[1] = tmp[1]; o[2] = tmp[2]; o[3] = 255 * I * 0.85;
+  });
+}
+const AURORA = [auroraBake(11, 0), auroraBake(29, 0.4)];
+function drawAurora(a) {
+  if (a < 0.01) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  AURORA.forEach((b, k) => {
+    bakeSoon(b);
+    if (!b.ready) return;
+    const fade = b.born ? Math.min(1, (time - b.born) * 1.5) : 1;
+    const dh = H * (0.5 - k * 0.08) * (1 + 0.04 * Math.sin(time * 0.45 + k * 2)), dw = W * (2.6 + k * 0.8);
+    const y = H * (0.02 + k * 0.06), scroll = time * (10 + k * 7) + k * dw * 0.4 + (cam.x - 3.5) * W * 0.02;
+    ctx.globalAlpha = a * fade * (0.7 + 0.3 * Math.sin(time * 0.6 + k * 2.5)) * (k ? 0.75 : 1);
+    for (let x = -(((scroll % dw) + dw) % dw); x < W; x += dw) ctx.drawImage(b.c, x, y, dw, dh);
+  });
+  ctx.restore();
+}
 // big soft bloom around the sun/moon (sum of three soft falloffs, strength baked in)
 function bloomSprite(rgb, str) {
   return bake(128, 128, (u, v, o) => {
