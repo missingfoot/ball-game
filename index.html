@@ -644,13 +644,15 @@ function thunder() {
     if (!noiseBuf) {
       noiseBuf = AC.createBuffer(1, AC.sampleRate * 5, AC.sampleRate);
       const d = noiseBuf.getChannelData(0); let v = 0;
-      for (let i = 0; i < d.length; i++) { v = (v + (Math.random() * 2 - 1) * 0.02) / 1.02; d[i] = v * 3.5; }   // brown noise
+      let mx = 0;
+      for (let i = 0; i < d.length; i++) { v = (v + (Math.random() * 2 - 1) * 0.02) / 1.02; d[i] = v; mx = Math.max(mx, Math.abs(v)); }   // brown noise
+      for (let i = 0; i < d.length; i++) d[i] /= mx;   // normalised, so every rumble has the same level
     }
     const t = AC.currentTime, len = rnd(4.2, 3.2);
     const src = AC.createBufferSource(); src.buffer = noiseBuf; src.playbackRate.value = rnd(0.9, 0.7);
     const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.7;
     lp.frequency.setValueAtTime(rnd(260, 180), t); lp.frequency.exponentialRampToValueAtTime(70, t + len);
-    const g = AC.createGain(), peak = rnd(0.4, 0.28);
+    const g = AC.createGain(), peak = rnd(0.2, 0.15);
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(peak, t + rnd(0.45, 0.25));          // soft swell, no crack
     let k = t + 0.6;                                                         // rolling rumbles
