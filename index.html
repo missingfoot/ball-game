@@ -253,7 +253,7 @@ let steerMode = (() => { try { return localStorage.marbleDriftSteer; } catch (e)
 function saveSteer() { try { localStorage.marbleDriftSteer = steerMode; } catch (e) {} }
 // view: 'follow' = the camera loosely follows, the ball moves around the screen;
 //       'centred' = the camera locks onto the ball, which stays mid-screen while the road slides
-let viewMode = (() => { try { return localStorage.marbleDriftView; } catch (e) {} })() || 'follow';
+let viewMode = (() => { try { return localStorage.marbleDriftView; } catch (e) {} })() || 'centred';
 function toggleView() { viewMode = viewMode == 'centred' ? 'follow' : 'centred'; try { localStorage.marbleDriftView = viewMode; } catch (e) {} beep(660, 0.06, 'square', 0.04); }
 const viewLabel = () => viewMode == 'centred' ? 'VIEW: BALL CENTRED' : 'VIEW: FOLLOW BALL';
 addEventListener('deviceorientation', e => {
