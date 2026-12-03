@@ -55,7 +55,7 @@ const COL = {
   side: [104, 38, 104], front: [150, 56, 124],
   hiSide: [120, 28, 84], hiFront: [176, 44, 106],
   ballDark: [6, 40, 96], ballLight: [225, 255, 255],
-  gem: [255, 236, 90],
+  gem: [248, 222, 86],
 };
 
 // ---------- audio ----------
@@ -336,32 +336,46 @@ function burst(x, y, z, col, n, spd = 3) {
 }
 // Simulate jumping right now from the ball's position (no steering) using the
 // game's own rules. True if it lands on solid ground without crashing.
-function jumpLandsSafely(b) {
+// after a landing at height gh: is there floor, and room to jump again before the next block?
+function landingOK(x, z, gh) {
+  if (tileH(x, z + 0.4) === null) return false;
+  for (let d = 0.2; d <= 1.0; d += 0.2) { const h = tileH(x, z + d); if (h !== null && h > gh + 0.3) return false; }
+  return true;
+}
+// simulate the ball from here (jumping now, or just rolling on) until it lands somewhere lower or equal
+function landsSafely(b, jump) {
   const dt = 1 / 120;
-  let x = b.x, z = b.z, y = b.y, vy = JUMP_V;
-  for (let i = 0; i < 240; i++) {
+  let x = b.x, z = b.z, y = b.y, vy = jump ? JUMP_V : 0, rolling = !jump;
+  for (let i = 0; i < 300; i++) {
     z += SPEED * dt;
     const hf = tileH(x, z + R * 0.7);
     if (hf !== null && hf > y + 0.3) return false;
     const gh = supportH(x, z, y), py = y;
+    if (rolling && gh !== null && gh >= y - 0.02) { y = gh; continue; }   // still rolling along the top
+    rolling = false;
     vy -= GRAV * dt; y += vy * dt;
-    if (gh !== null && y <= gh && py >= gh - 0.02 && vy <= 0) {
-      // landed: need floor to stand on, and room to jump again before the next block
-      if (tileH(x, z + 0.4) === null) return false;
-      for (let d = 0.2; d <= 1.0; d += 0.2) { const h = tileH(x, z + d); if (h !== null && h > gh + 0.3) return false; }
-      return true;
-    }
+    if (gh !== null && y <= gh && py >= gh - 0.02 && vy <= 0) return landingOK(x, z, gh);
     if (y < -0.04) return false;
   }
   return false;
 }
-// Look straight ahead: is a hole or a block coming up, and is now a good time?
+const jumpLandsSafely = b => landsSafely(b, true);
+// Look straight ahead: is a hole, a block or a drop coming up, and is now a good time?
 function shouldAutoJump(b) {
-  let hole = Infinity, wall = Infinity;
+  let hole = Infinity, wall = Infinity, drop = Infinity;
   for (let d = 0.1; d <= 1.6; d += 0.1) {
     const h = tileH(b.x, b.z + d);
     if (h === null) { hole = d; break; }
     if (h > b.y + 0.3) { wall = d; break; }
+    if (h < b.y - 0.3) { drop = d; break; }
+  }
+  // At the edge of a tall block, rolling off already carries the ball a couple of rows, and a jump
+  // from up there flies much further (often into the next hazard). So: if just rolling off lands
+  // safely, never jump; only jump from the top when rolling off fails and the jump is safe.
+  const highEdge = drop <= 0.45 || (hole <= 0.7 && b.y > 0.3);
+  if (highEdge) {
+    if (landsSafely(b, false)) return false;
+    return (drop <= 0.45 || hole <= 0.7) && jumpLandsSafely(b);
   }
   if (hole == Infinity && wall == Infinity) return false;
   // trigger windows: blocks need an earlier take-off to clear the top
@@ -688,7 +702,7 @@ function updateWeather(dt) {
 }
 const GEM_GLOW = document.createElement('canvas'); GEM_GLOW.width = GEM_GLOW.height = 48;
 { const c = GEM_GLOW.getContext('2d'), g = c.createRadialGradient(24, 24, 0, 24, 24, 24);
-  g.addColorStop(0, 'rgba(255,233,90,0.55)'); g.addColorStop(1, 'rgba(255,233,90,0)'); c.fillStyle = g; c.fillRect(0, 0, 48, 48); }
+  g.addColorStop(0, 'rgba(255,233,90,0.32)'); g.addColorStop(1, 'rgba(255,233,90,0)'); c.fillStyle = g; c.fillRect(0, 0, 48, 48); }
 function glow(x, y, r, rgb, a, c = ctx) {
   const g = c.createRadialGradient(x, y, 0, x, y, r);
   g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(1, `rgba(${rgb},0)`);
@@ -1158,10 +1172,10 @@ function drawRow(z) {
     const sz = 0.22 * s, w = sz * Math.abs(Math.cos(time * 3 + z));
     ctx.save();
     ctx.globalAlpha = 1 - fog * 0.8;
-    ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(GEM_GLOW, gx - sz * 1.6, gyy - sz * 1.6, sz * 3.2, sz * 3.2);
+    ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(GEM_GLOW, gx - sz * 1.3, gyy - sz * 1.3, sz * 2.6, sz * 2.6);
     ctx.globalCompositeOperation = 'source-over';
     ctx.beginPath(); ctx.moveTo(gx, gyy - sz); ctx.lineTo(gx + w * 0.7 + 1, gyy); ctx.lineTo(gx, gyy + sz); ctx.lineTo(gx - w * 0.7 - 1, gyy); ctx.closePath();
-    ctx.fillStyle = mix(COL.gem, [255, 255, 255], 0.2 + 0.3 * Math.sin(time * 6)); ctx.fill();
+    ctx.fillStyle = mix(COL.gem, [255, 255, 255], 0.08 + 0.14 * Math.sin(time * 6)); ctx.fill();
     ctx.restore();
   }
   if (r.pow && state != 'title') {
