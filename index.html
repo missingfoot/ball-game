@@ -60,7 +60,9 @@ const COL = {
 
 // ---------- audio ----------
 let AC = null;
+let sfxMuted = false;
 function beep(freq, dur, type = 'square', vol = 0.06, slide = 0) {
+  if (sfxMuted) return;
   try {
     AC = AC || new (window.AudioContext || window.webkitAudioContext)();
     const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime;
@@ -107,7 +109,7 @@ function genRow(z) {
     } else g.left = 14 + (rnd(10) | 0);
     g.breath = 3;   // a few plain rows between sections
   }
-  if (g.breath > 0) { g.breath--; rows.set(z, { t, gem: -1, pow: null }); g.prev2 = g.prevLane; g.prevLane = g.lane; return; }
+  if (g.breath > 0) { g.breath--; rows.set(z, { t, gem: -1, pow: null, lane: g.lane }); g.prev2 = g.prevLane; g.prevLane = g.lane; return; }
   g.left--; g.i++;
   // Path lane: moves one column at a time, and holds for a few rows between
   // moves so the ball (7.5 tiles/s sideways at 10 tiles/s forward) can follow.
@@ -148,7 +150,7 @@ function genRow(z) {
     pow = { x: L, type: pickPower() };
     g.nextPow = z + 80 + (rnd(60) | 0);
   } else if (t[L] !== null && rnd() < 0.14) gem = L;
-  rows.set(z, { t, gem, pow });
+  rows.set(z, { t, gem, pow, lane: L });
 }
 function row(z) {
   if (z < 0) return null;
@@ -409,6 +411,7 @@ function shieldSave(b, kind) {
 }
 function die(kind) {
   if (window.__god) return;
+  if (state == 'title') { newGame(); return; }   // the self-playing intro just starts over
   if (!ball.alive) return;
   ball.alive = false; state = 'dead'; deadT = 0;
   if (kind == 'crash') { shake = 0.4; burst(ball.x, ball.y + R, ball.z, COL.ballLight, 40, 5); ball.vy = 6; ball.vx *= -0.5; beep(120, 0.4, 'sawtooth', 0.09, -80); }
@@ -423,14 +426,24 @@ function update(dt) {
   updateWeather(dt);
   shake = Math.max(0, shake - dt);
   if (state == 'dead') deadT += dt;
+  if (state == 'title' && ball.z > ZLEN - 30) newGame();   // intro stays in the first level's sunset
   const b = ball;
-  const speed = state == 'title' ? 6 : SPEED;
+  const speed = SPEED;
+  // Title screen = self-playing intro: the real game, steered by a bot that follows the track's
+  // guaranteed-safe lane, with auto-jump always on, silent, and restarting quietly if it fails.
+  const demo = state == 'title';
+  sfxMuted = demo;
 
-  if (state == 'play') {
+  if (state == 'play' || demo) {
     // steering
-    let inp = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
+    let inp = demo ? 0 : (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
     let tvx = inp * 7.5;
-    if (useTilt() && !inp) {
+    if (demo) {
+      // switch lanes right where the track does (old and new lanes overlap there), and briskly
+      const r = row(Math.floor(b.z + 0.5));
+      const target = (r && r.lane !== undefined ? r.lane : 3) + 0.5;
+      tvx = clamp((target - b.x) * 14, -9, 9);
+    } else if (useTilt() && !inp) {
       gyro.smooth += (clamp((gyro.raw - gyro.neutral) / TILT_RANGE, -1.2, 1.2) - gyro.smooth) * Math.min(1, dt * 18);
       const target = 3.5 + gyro.smooth * 3.6;
       tvx = clamp((target - b.x) * 12, -10, 10);
@@ -448,14 +461,14 @@ function update(dt) {
     shieldPop = Math.max(0, shieldPop - dt);
     if (power.magnet > 0) power.magnet = Math.max(0, power.magnet - dt);
     // auto-jump: spot a hole or block ahead and jump at a moment that lands safely
-    const autoJumpNow = power.autojump > 0 && b.ground && b.alive && shouldAutoJump(b);
+    const autoJumpNow = (power.autojump > 0 || demo) && b.ground && b.alive && shouldAutoJump(b);
     if (autoJumpNow) jumpBuf = 0.15;
     // jump
     jumpBuf -= dt;
     b.coyote -= dt;
     if (jumpBuf > 0 && (b.ground || b.coyote > 0)) {
       b.vy = JUMP_V; b.ground = false; b.coyote = 0; jumpBuf = 0;
-      if (autoJumpNow) { power.autojump--; beep(220, 0.2, 'sine', 0.08, 700); } else beep(300, 0.18, 'square', 0.05, 500);
+      if (autoJumpNow) { if (!demo) power.autojump--; beep(220, 0.2, 'sine', 0.08, 700); } else beep(300, 0.18, 'square', 0.05, 500);
     }
 
     // walls: block tops higher than the ball's bottom = crash
@@ -538,7 +551,7 @@ function update(dt) {
     // power-up pickups
     for (let zz = Math.floor(b.z) - 1; zz <= Math.floor(b.z) + 1; zz++) {
       const r = row(zz);
-      if (r && r.pow) {
+      if (r && r.pow && !demo) {
         const px = r.pow.x + 0.5, pz = zz + 0.5, py = r.t[r.pow.x] + 0.6;
         if (Math.hypot(px - b.x, pz - b.z, py - (b.y + R)) < 0.8) {
           const P = POWERS[r.pow.type];
@@ -557,11 +570,6 @@ function update(dt) {
     if (!b.stuck) b.z += speed * 0.4 * dt * Math.max(0, 1 - deadT);
     b.x += b.vx * dt;
     b.vy -= GRAV * dt; b.y += b.vy * dt;
-  } else {
-    // title: attract mode, ball rolls down the middle
-    b.z += speed * dt; roll += speed * dt / R * 0.4; // visual spin, slowed to avoid strobing
-    b.x = 3.5 + Math.sin(time * 0.7) * 1.5;
-    const gh = tileH(b.x, b.z); b.y = gh ?? 0;
   }
 
   // camera follow
@@ -575,6 +583,7 @@ function update(dt) {
 
   // prune old rows
   if (rows.size > 300) for (const k of rows.keys()) if (k < cam.z - 5) rows.delete(k);
+  sfxMuted = false;
 }
 
 // ---------- projection ----------
@@ -788,7 +797,7 @@ function bake(w, h, pixel, orient = false) {
       }
       yield;
     }
-    c.getContext('2d').putImageData(img, 0, 0); b.ready = true; b.born = time;
+    c.getContext('2d').putImageData(img, 0, 0); b.ready = true; b.born = performance.now() / 1000;
   })();
   bakeQueue.push(b);
   return b;
@@ -853,7 +862,7 @@ function drawAurora(a) {
   AURORA.forEach((b, k) => {
     bakeSoon(b);
     if (!b.ready) return;
-    const fade = b.born ? Math.min(1, (time - b.born) * 1.5) : 1;
+    const fade = Math.min(1, (performance.now() / 1000 - b.born) * 1.5);
     const dh = H * (0.5 - k * 0.08) * (1 + 0.04 * Math.sin(time * 0.45 + k * 2)), dw = W * (2.6 + k * 0.8);
     const y = H * (0.02 + k * 0.06), scroll = time * (10 + k * 7) + k * dw * 0.4 + (cam.x - 3.5) * W * 0.02;
     ctx.globalAlpha = a * fade * (0.7 + 0.3 * Math.sin(time * 0.6 + k * 2.5)) * (k ? 0.75 : 1);
@@ -1015,7 +1024,7 @@ function drawClouds(sc) {
     if (w < 0.01 || !b) continue;
     bakeSoon(b);
     if (!b.ready) continue;
-    const a = w * Math.min(1, (time - b.born) * 1.5 + (b.born == 0 ? 1 : 0)), dh = H * 0.74;
+    const a = w * Math.min(1, (performance.now() / 1000 - b.born) * 1.5), dh = H * 0.74;
     // two layers of the same clouds: a small, slow, faint one behind for depth, and the main one
     cloudStrip(b.c, a * 0.5, -H * 0.02, dh * 0.55, time * 4 + shift * 0.5 + dh * 0.9);
     cloudStrip(b.c, a, 0, dh, time * 9 + shift);
@@ -1166,7 +1175,7 @@ function drawRow(z) {
     quadI(0, 1, 3, 2, shade(TOPC, fog, sx, sy));
   }
   // gem
-  if (r.gem >= 0 && state != 'title') {
+  if (r.gem >= 0) {
     const gy = r.t[r.gem] + 0.6 + Math.sin(time * 4 + z) * 0.08;
     const [gx, gyy, s] = proj(r.gem + 0.5, gy, z + 0.5);
     const sz = 0.22 * s, w = sz * Math.abs(Math.cos(time * 3 + z));
