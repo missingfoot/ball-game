@@ -8,11 +8,14 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#140a32;touch-action:none;user-select:none;-webkit-user-select:none}
   canvas{display:block;width:100vw;height:100vh;height:100dvh;-webkit-tap-highlight-color:transparent}
   html,body{overscroll-behavior:none}
+  /* film grain: its own layer, blended by the browser's compositor on the GPU, so it costs the canvas nothing */
+  #grain{position:fixed;left:-160px;top:-160px;right:-160px;bottom:-160px;pointer-events:none;opacity:.09;mix-blend-mode:overlay;image-rendering:pixelated;will-change:transform}
   *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="grain"></div>
 <script>
 'use strict';
 // ---------------------------------------------------------------------------
@@ -26,8 +29,9 @@ if (!ctx.roundRect) CanvasRenderingContext2D.prototype.roundRect = function (x, 
 let W = 0, H = 0, DPR = 1;
 // quality ladder: render scale (x device pixels) and whether to draw film grain.
 // Phones start one step down; if frames still run slow we step down again.
-const QUAL = [{ dpr: 2, grain: true }, { dpr: 1.5, grain: true }, { dpr: 1.25, grain: false }, { dpr: 1, grain: false }];
-let qual = matchMedia('(pointer: coarse)').matches ? 1 : 0;
+// Everyone starts at full quality; a watchdog only steps down if frames actually run slow.
+const QUAL = [{ dpr: 2, grain: true }, { dpr: 1.75, grain: true }, { dpr: 1.5, grain: true }, { dpr: 1.25, grain: false }];
+let qual = 0;
 function resize() {
   DPR = Math.min(QUAL[qual].dpr, window.devicePixelRatio || 1);
   const r = cv.getBoundingClientRect();
@@ -763,13 +767,18 @@ function drawClouds() {
 }
 // aurora: faint glow bands plus shimmering vertical light curtains
 const aurLayer = document.createElement('canvas'), aur = aurLayer.getContext('2d');
+let aurTick = 0;
 function drawAurora(a) {
   if (a < 0.01) return;
-  // it only covers the top half of the sky, and is soft, so half resolution is plenty
-  const lw2 = Math.max(1, Math.round(W / 2)), lh2 = Math.max(1, Math.round(H / 4));
-  if (aurLayer.width != lw2 || aurLayer.height != lh2) { aurLayer.width = lw2; aurLayer.height = lh2; } else aur.clearRect(0, 0, lw2, lh2);
+  // Drawn sharp at full resolution into its own layer, but only redrawn every other frame:
+  // it drifts slowly, so 30 updates a second look the same and halve the cost.
+  const lw2 = Math.max(1, Math.round(W * DPR)), lh2 = Math.max(1, Math.round(H / 2 * DPR));
+  const fresh = aurLayer.width != lw2 || aurLayer.height != lh2;
+  if (fresh) { aurLayer.width = lw2; aurLayer.height = lh2; }
+  if (fresh || (aurTick++ & 1) == 0) {
+  aur.clearRect(0, 0, lw2, lh2);
   const ctx = aur;
-  ctx.save(); ctx.setTransform(lw2 / W, 0, 0, lh2 / (H / 2), 0, 0); ctx.globalCompositeOperation = 'lighter';
+  ctx.save(); ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.globalCompositeOperation = 'lighter';
   const cols = ['80,255,170', '90,200,255', '190,120,255'];
   const lw = Math.max(2, W / 160);
   for (let k = 0; k < 3; k++) {
@@ -795,7 +804,9 @@ function drawAurora(a) {
       ctx.globalAlpha = a * 0.1 * lvl; ctx.stroke();
     }
   }
-  ctx.restore();  const main = cv.getContext('2d');
+  ctx.restore();
+  }
+  const main = cv.getContext('2d');
   main.save(); main.globalCompositeOperation = 'lighter'; main.drawImage(aurLayer, 0, 0, W, H / 2); main.restore();
 }
 function drawSpace(a) {
@@ -1124,10 +1135,11 @@ function drawButton(b) {
 // ---------- lo-fi finish: haze, vignette and animated film grain ----------
 const grainCv = document.createElement('canvas'); grainCv.width = grainCv.height = 160;
 { const g = grainCv.getContext('2d'), d = g.createImageData(160, 160);
-  // light and dark specks with their own alpha: plain alpha blending, no costly 'overlay' mode
-  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() - 0.5; d.data[i] = d.data[i + 1] = d.data[i + 2] = v > 0 ? 255 : 0; d.data[i + 3] = Math.abs(v) * 2 * 20; }
+  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
   g.putImageData(d, 0, 0); }
-let grainPat = null, vignette = null, vigKey = '';
+const grainEl = document.getElementById('grain');
+grainEl.style.backgroundImage = `url(${grainCv.toDataURL()})`;
+let vignette = null, vigKey = '';
 function drawLofi() {
   // haze around the horizon (in the zone's fog colour) + vignette, rendered into one small image
   // and stretched: both are smooth gradients, so this is one cheap draw instead of two big fills.
@@ -1146,12 +1158,9 @@ function drawLofi() {
     v.fillStyle = g; v.fillRect(0, 0, W, H);
   }
   ctx.drawImage(vignette, 0, 0, W, H);
-  // film grain, re-jittered every frame (skipped on the lower quality steps)
-  if (!QUAL[qual].grain) return;
-  grainPat = grainPat || ctx.createPattern(grainCv, 'repeat');
-  const ox = (Math.random() * 160) | 0, oy = (Math.random() * 160) | 0;
-  ctx.save(); ctx.translate(-ox, -oy); ctx.fillStyle = grainPat; ctx.fillRect(0, 0, W + 160, H + 160);
-  ctx.restore();
+  // film grain: just move the CSS layer to a new random offset (compositor-only, no repaint)
+  grainEl.style.display = QUAL[qual].grain ? '' : 'none';
+  grainEl.style.transform = `translate(${(Math.random() * 160) | 0}px,${(Math.random() * 160) | 0}px)`;
 }
 function text(str, x, y, size, align = 'center', col = '#fff') {
   ctx.font = `900 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
