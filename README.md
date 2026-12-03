@@ -10,6 +10,14 @@ A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file
 - Every 260 tiles you reach a new level, each with its own sky, weather and road colours: Sunset, Dusk (the sun sets), Moonlight (the moon rises, shooting stars), Thunderstorm (rain and lightning), Aurora, Deep Space (planets and nebulae) and Dawn (the sun rises). After Dawn it loops back to Sunset.
 - If you crash, you retry from the start of the level you reached, with the score you had when you got there. The game-over screen has a **Retry** button and a **Restart from level 1** button (keyboard: Space / R).
 
+## Intro
+
+The title screen plays itself: the real game, with a bot steering along the track's guaranteed-safe lane and auto-jump always on. It's silent, collects gems, and quietly starts over if it ever slips (or when it reaches the end of the first level). Press Play for a fresh run.
+
+## Getting comfy (tilt)
+
+With tilt steering on a phone, Play and Retry first show a short "get comfy" countdown: hold your phone straight, in a comfortable position, and whatever angle it's at when the countdown ends becomes centre. Tap to skip it. Drag steering and keyboards start straight away.
+
 ## Power-ups
 
 Glowing orbs on the safe path, about every 80–140 tiles. Most have a number of uses and last until they're spent, so you never waste one; the magnet runs for 10 seconds instead. The uses (or seconds) left ride under the ball, and the glow pulses on the last use (or last 2 seconds). Picking up one you already have adds uses (up to double).
