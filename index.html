@@ -179,10 +179,11 @@ const POWER_TYPES = ['autojump', 'smash', 'magnet', 'shield'];
 const POWER_WEIGHT = { autojump: 1, smash: 2, magnet: 3, shield: 2 };   // auto-jump is the rare one
 function pickPower() { let r = rnd(8); for (const k of POWER_TYPES) if ((r -= POWER_WEIGHT[k]) < 0) return k; return 'magnet'; }
 const POWERS = {
-  // no timers: each power-up has a number of uses and lasts until they're spent
+  // each power-up has a number of uses and lasts until they're spent; the magnet is the exception:
+  // it runs for a number of seconds, shown counting down
   autojump: { name: 'AUTO-JUMP', desc: 'jumps for you 4 times', uses: 4, col: '#5dff8a', rgb: [93, 255, 138] },
   smash:  { name: 'SMASH', desc: 'crash through 5 blocks', uses: 5, col: '#ff7a2f', rgb: [255, 122, 47] },
-  magnet: { name: 'MAGNET', desc: 'pulls in the next 12 gems', uses: 12, col: '#4fc3ff', rgb: [79, 195, 255] },
+  magnet: { name: 'MAGNET', desc: 'gems fly to you for 10 seconds', uses: 10, timed: true, col: '#4fc3ff', rgb: [79, 195, 255] },
   shield: { name: 'SHIELD', desc: 'saves you once', uses: 1, col: '#b49bff', rgb: [180, 155, 255] },
 };
 let power = { autojump: 0, smash: 0, magnet: 0, shield: 0 }, toast = null, flyers = [];
@@ -431,6 +432,7 @@ function update(dt) {
     roll += speed * dt / R * 0.4; // visual spin, slowed to avoid strobing
 
     shieldPop = Math.max(0, shieldPop - dt);
+    if (power.magnet > 0) power.magnet = Math.max(0, power.magnet - dt);
     // auto-jump: spot a hole or block ahead and jump at a moment that lands safely
     const autoJumpNow = power.autojump > 0 && b.ground && b.alive && shouldAutoJump(b);
     if (autoJumpNow) jumpBuf = 0.15;
@@ -503,7 +505,6 @@ function update(dt) {
       for (let zz = Math.floor(b.z) - 1; zz <= Math.floor(b.z) + 7; zz++) {
         const r = row(zz);
         if (power.magnet > 0 && r && r.gem >= 0 && Math.abs(r.gem + 0.5 - b.x) < 3.5) {
-          power.magnet--;
           flyers.push({ x: r.gem + 0.5, y: r.t[r.gem] + 0.6, z: zz + 0.5, t: 0 });
           r.gem = -1;
         }
@@ -1270,7 +1271,7 @@ function drawBall() {
 }
 // power-up effects blink during their last 2 seconds
 // on its last use, a power-up's glow pulses gently as a heads-up
-function fadeP(k) { return k == 'shield' || power[k] > 1 ? 1 : 0.6 + 0.4 * Math.sin(time * 8); }
+function fadeP(k) { return k == 'shield' || power[k] > (POWERS[k].timed ? 2 : 1) ? 1 : 0.6 + 0.4 * Math.sin(time * 8); }
 function drawFlyers() {
   for (const f of flyers) {
     if (f.z - cam.z < NEAR) continue;
@@ -1398,7 +1399,7 @@ function draw() {
       drawPowerIcon(k, x + ph / 2, y, ph * 0.42);
       ctx.font = `900 ${ph * 0.56}px system-ui, -apple-system, "Segoe UI", sans-serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = P.col;
-      ctx.fillText('×' + power[k], x + ph * 1.05 + (bw - ph * 1.05) / 2 - ph * 0.1, y + ph * 0.03);
+      ctx.fillText(P.timed ? Math.ceil(power[k]) + 's' : '×' + power[k], x + ph * 1.05 + (bw - ph * 1.05) / 2 - ph * 0.1, y + ph * 0.03);
       ctx.globalAlpha = 1;
     });
     text('LV ' + (zoneIdx + 1), W - u * 0.8, u * 2.4, u * 0.6, 'right', '#9ff6ff');

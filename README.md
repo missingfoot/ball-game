@@ -12,11 +12,11 @@ A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file
 
 ## Power-ups
 
-Glowing orbs on the safe path, about every 80–140 tiles. There are no timers: each one has a number of uses and lasts until they're spent, so you never waste one. The count of uses left rides under the ball, and its glow pulses on the last use. Picking up one you already have adds uses (up to double).
+Glowing orbs on the safe path, about every 80–140 tiles. Most have a number of uses and last until they're spent, so you never waste one; the magnet runs for 10 seconds instead. The uses (or seconds) left ride under the ball, and the glow pulses on the last use (or last 2 seconds). Picking up one you already have adds uses (up to double).
 
 - **Auto-jump** (green, 4 jumps, rare): spots holes and blocks ahead and jumps for you, timing the jump so you land safely. You still steer.
 - **Smash** (orange, 5 blocks): crash straight through raised blocks. Holes still kill you.
-- **Magnet** (blue, 12 gems): the next 12 gems within 3 columns fly to you.
+- **Magnet** (blue, 10 s countdown): gems within 3 columns fly to you.
 - **Shield** (violet, 1 use): saves you once. Crash into a block and it pops you up on top. Fall into a hole or off the road and it bounces you out and steers you to the nearest solid floor.
 
 ## Look
