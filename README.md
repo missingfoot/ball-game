@@ -17,6 +17,7 @@ Glowing orbs on the safe path, about every 80–140 tiles. A timer bar under the
 - **Auto-jump** (green, 6 s, rare): spots holes and blocks ahead and jumps for you, timing the jump so you land safely. You still steer.
 - **Smash** (orange, 8 s): crash straight through raised blocks. Holes still kill you.
 - **Magnet** (blue, 10 s): gems within 3 columns fly to you.
+- **Shield** (violet, lasts until used): saves you once. Crash into a block and it pops you up on top. Fall into a hole or off the road and it bounces you out and steers you to the nearest solid floor.
 
 ## Look
 
