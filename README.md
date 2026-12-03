@@ -12,18 +12,18 @@ A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file
 
 ## Power-ups
 
-Glowing orbs on the safe path, about every 80–140 tiles. A timer bar under the ball shows how long each one has left, and it blinks in the last 2 seconds.
+Glowing orbs on the safe path, about every 80–140 tiles. There are no timers: each one has a number of uses and lasts until they're spent, so you never waste one. The count of uses left rides under the ball, and its glow pulses on the last use. Picking up one you already have adds uses (up to double).
 
-- **Auto-jump** (green, 6 s, rare): spots holes and blocks ahead and jumps for you, timing the jump so you land safely. You still steer.
-- **Smash** (orange, 8 s): crash straight through raised blocks. Holes still kill you.
-- **Magnet** (blue, 10 s): gems within 3 columns fly to you.
-- **Shield** (violet, lasts until used): saves you once. Crash into a block and it pops you up on top. Fall into a hole or off the road and it bounces you out and steers you to the nearest solid floor.
+- **Auto-jump** (green, 4 jumps, rare): spots holes and blocks ahead and jumps for you, timing the jump so you land safely. You still steer.
+- **Smash** (orange, 5 blocks): crash straight through raised blocks. Holes still kill you.
+- **Magnet** (blue, 12 gems): the next 12 gems within 3 columns fly to you.
+- **Shield** (violet, 1 use): saves you once. Crash into a block and it pops you up on top. Fall into a hole or off the road and it bounces you out and steers you to the nearest solid floor.
 
 ## Look
 
 The look is lo-fi: a warm yellow sun and an icy white-blue moon, both plain discs with a big soft glow; stars with glowing auras (the brightest have light spikes); wispy drifting clouds (soft streak sprites tinted for each level), aurora light curtains, a light haze near the horizon and a vignette.
 
-Like the road, the sky is all maths: no image files. Clouds are fractal noise, lit from the sun or moon's direction (glowing undersides at sunset, silver edges by moonlight, plus a second lightning-lit version of the storm clouds that flashes in). The sun is a limb-darkened disc, the moon a plain glowing white disc, the ringed planet a banded sphere whose ring passes behind and in front of it, and deep space has a warped-noise nebula with dust lanes. The heavy per-pixel maths runs once, a few milliseconds per frame in the background, into images; each frame then only slides, cross-fades and copies them (two drifting cloud layers for depth, a quarter-size sky buffer for the soft parts). The aurora is rendered once as a very long, low-resolution curtain and squeezed onto the screen, so it reads as smooth blurry light; two layers drift and breathe. the road's haze and vignette are baked into each tile's colour, and the road is drawn without allocating memory each frame.
+Like the road, the sky is all maths: no image files. Clouds are fractal noise, lit from the sun or moon's direction (glowing undersides at sunset, silver edges by moonlight, plus a second lightning-lit version of the storm clouds that flashes in). The sun is a limb-darkened disc, the moon a plain glowing white disc, the ringed planet a banded sphere whose ring passes behind and in front of it, and deep space has a warped-noise nebula with dust lanes. The heavy per-pixel maths runs once, a few milliseconds per frame in the background, into images; each frame then only slides, cross-fades and copies them (two drifting cloud layers for depth, a quarter-size sky buffer for the soft parts). The aurora is rendered once as a very long, low-resolution curtain and squeezed onto the screen, so it reads as smooth blurry light; two layers drift and breathe. The road's haze and vignette are baked into each tile's colour, and the road is drawn without allocating memory each frame.
 
 ## How it draws 3D
 
