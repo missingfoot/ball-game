@@ -4,11 +4,11 @@ A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file
 
 **Play:** open `index.html` in a browser.
 
-- **Phone:** tilt to steer and tap anywhere to jump. The angle you hold the phone at when you tap to start is centre. The button on the title and game-over screens switches to drag steering, where you drag to steer and quick-tap to jump.
+- **Phone:** tilt to steer and tap anywhere to jump. The angle you hold the phone at when you tap to start is centre. The **Steer** button on the title and game-over screens switches to drag steering, where you drag to steer and quick-tap to jump.
 - **Keyboard:** ← → or A / D to steer, Space / W / ↑ / click to jump.
 - You only fall when nothing is under the ball. Hanging a little over the edge of a hole, or clipping its corner, is fine. Jump over gaps, steer around or hop onto raised pillars, and collect ◆ gems for +25 points. The ball rolls at a constant speed; the track gets harder the further you go.
 - Every 260 tiles you reach a new level, each with its own sky, weather and road colours: Sunset, Dusk (the sun sets), Moonlight (the moon rises, shooting stars), Thunderstorm (rain and lightning), Aurora, Deep Space (planets and nebulae) and Dawn (the sun rises). After Dawn it loops back to Sunset.
-- If you crash, you retry from the start of the level you reached, with the score you had when you got there. Press R, or tap the bottom of the game-over screen, to restart from level 1.
+- If you crash, you retry from the start of the level you reached, with the score you had when you got there. The game-over screen has a **Retry** button and a **Restart from level 1** button (keyboard: Space / R).
 
 ## Power-ups
 
@@ -33,3 +33,7 @@ The track is random, but the generator guarantees a path a human can follow:
 - Every section ends on solid floor, followed by a short stretch of plain floor.
 
 `node tools/fairness-check.js` (needs Playwright) generates tracks and searches them with human-like limits: a decision every 0.1 s, slower steering and a hitbox margin. It reports any section that can't be passed.
+
+## Credits
+
+Icons from [Lucide](https://lucide.dev) (ISC licence).
