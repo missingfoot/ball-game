@@ -23,7 +23,7 @@ Glowing orbs on the safe path, about every 80–140 tiles. A timer bar under the
 
 The look is lo-fi: a warm yellow sun and an icy white-blue moon, both plain discs with a big soft glow; stars with glowing auras (the brightest have light spikes); wispy drifting clouds (soft streak sprites tinted for each level), aurora light curtains, a light haze near the horizon and a vignette.
 
-It is drawn with old-school tricks so it runs smoothly on phones: smooth things (sky gradient, sun/moon bloom, nebulae, haze, vignette) are painted into a quarter-size buffer and stretched; planets, glows and aurora curtains are pre-rendered once and copied; the aurora is laid down as thin texture slices that follow the wave; the road's haze and vignette are baked into each tile's colour; and the road is drawn without allocating memory each frame.
+Like the road, the sky is all maths: no image files. Clouds are fractal noise, lit from the sun or moon's direction (glowing undersides at sunset, silver edges by moonlight, plus a second lightning-lit version of the storm clouds that flashes in). The sun is a limb-darkened disc, the moon a shaded sphere with noise craters, the ringed planet a banded sphere whose ring passes behind and in front of it, and deep space has a warped-noise nebula with dust lanes. The heavy per-pixel maths runs once, a few milliseconds per frame in the background, into images; each frame then only slides, cross-fades and copies them (two drifting cloud layers for depth, a quarter-size sky buffer for the soft parts). The aurora is laid down as thin slices of a pre-rendered curtain texture, the road's haze and vignette are baked into each tile's colour, and the road is drawn without allocating memory each frame.
 
 ## How it draws 3D
 
