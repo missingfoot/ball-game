@@ -21,7 +21,9 @@ Glowing orbs on the safe path, about every 80–140 tiles. A timer bar under the
 
 ## Look
 
-The look is lo-fi: a warm yellow sun and an icy white-blue moon, both plain discs with a big soft glow; stars with glowing auras (the brightest have light spikes); wispy drifting clouds (soft streak sprites tinted for each level), aurora light curtains, a light haze near the horizon, a vignette and animated film grain.
+The look is lo-fi: a warm yellow sun and an icy white-blue moon, both plain discs with a big soft glow; stars with glowing auras (the brightest have light spikes); wispy drifting clouds (soft streak sprites tinted for each level), aurora light curtains, a light haze near the horizon and a vignette.
+
+It is drawn with old-school tricks so it runs smoothly on phones: smooth things (sky gradient, sun/moon bloom, nebulae, haze, vignette) are painted into a quarter-size buffer and stretched; planets, glows and aurora curtains are pre-rendered once and copied; the aurora is laid down as thin texture slices that follow the wave; the road's haze and vignette are baked into each tile's colour; and the road is drawn without allocating memory each frame.
 
 ## How it draws 3D
 
