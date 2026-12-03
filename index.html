@@ -1228,7 +1228,7 @@ function drawBall() {
     ctx.arc(cx - rad * 0.38 * t, cy - rad * 0.42 * t, rad * (1 - t * 0.92), 0, Math.PI * 2);
     ctx.fill();
   }
-  // marble swirl spots: points on the sphere, rotated by the roll, drawn foreshortened
+  // speckles: points on the sphere, rotated by the roll, drawn foreshortened
   ctx.save();
   ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.clip();
   const ca = Math.cos(roll), sa = Math.sin(roll), cb = Math.cos(rollSide), sb = Math.sin(rollSide);
@@ -1241,7 +1241,7 @@ function drawBall() {
     if (face <= 0.05) continue;
     const sx = cx + x * rad, sy = cy - y * rad;
     const ang = Math.atan2(sy - cy, sx - cx);
-    ctx.globalAlpha = Math.min(1, face * 1.6) * (light ? 0.35 : 0.3);
+    ctx.globalAlpha = Math.min(1, face * 1.6) * (light ? 0.4 : 0.42);
     ctx.fillStyle = light ? '#bff8ff' : '#021a44';
     ctx.beginPath();
     ctx.ellipse(sx, sy, pr * rad * face, pr * rad, ang, 0, Math.PI * 2);
@@ -1296,11 +1296,13 @@ function drawFlyers() {
 }
 // fixed spots on the unit sphere: [x, y, z, size, light?]
 const SPOTS = (() => {
-  const out = [], n = 14;
+  // speckled-egg look: lots of small flecks of varied size, spread evenly (golden spiral) with jitter
+  const out = [], n = 70, h = k => { const v = Math.sin(k * 127.1) * 43758.5453; return v - Math.floor(v); };
   for (let i = 0; i < n; i++) {
-    // golden-spiral spread so they're evenly placed
-    const y = 1 - (i + 0.5) / n * 2, r = Math.sqrt(1 - y * y), t = i * 2.39996;
-    out.push([Math.cos(t) * r, y, Math.sin(t) * r, 0.16 + (i * 7 % 5) * 0.03, i % 3 == 0]);
+    let y = 1 - (i + 0.5) / n * 2 + (h(i) - 0.5) * 0.04, t = i * 2.39996 + (h(i + 99) - 0.5) * 0.5;
+    y = Math.max(-1, Math.min(1, y)); const r = Math.sqrt(1 - y * y);
+    const size = 0.025 + h(i + 7) ** 2 * 0.06;              // mostly tiny, a few bigger flecks
+    out.push([Math.cos(t) * r, y, Math.sin(t) * r, size, h(i + 31) < 0.15]);
   }
   return out;
 })();
