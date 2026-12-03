@@ -20,7 +20,7 @@ Glowing orbs on the safe path, about every 80–140 tiles. A timer bar under the
 
 ## Look
 
-The look is lo-fi: plain sun and moon discs with a big soft glow, wispy drifting clouds (soft streak sprites tinted for each level), aurora light curtains, a light haze near the horizon, a vignette and animated film grain.
+The look is lo-fi: a warm yellow sun and an icy white-blue moon, both plain discs with a big soft glow; stars with glowing auras (the brightest have light spikes); wispy drifting clouds (soft streak sprites tinted for each level), aurora light curtains, a light haze near the horizon, a vignette and animated film grain.
 
 ## How it draws 3D
 
