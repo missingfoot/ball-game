@@ -18,6 +18,10 @@ Glowing orbs on the safe path, about every 80–140 tiles. A timer bar under the
 - **Smash** (orange, 8 s): crash straight through raised blocks. Holes still kill you.
 - **Magnet** (blue, 10 s): gems within 3 columns fly to you.
 
+## Look
+
+The look is lo-fi: plain sun and moon discs with a big soft glow, wispy drifting clouds (soft streak sprites tinted for each level), aurora light curtains, a light haze near the horizon, a vignette and animated film grain.
+
 ## How it draws 3D
 
 - **Perspective:** screen position = world position × `S / distance`.
