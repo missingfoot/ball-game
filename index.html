@@ -636,18 +636,27 @@ const deepStars = Array.from({ length: 220 }, () => [Math.random(), Math.random(
 const RAIN = Array.from({ length: 160 }, () => ({ x: Math.random(), y: Math.random(), l: rnd(26, 12), s: rnd(1.3, 0.8) }));
 let lightning = { flash: 0, bolt: null }, shooters = [];
 let noiseBuf = null;
+// Distant thunder: deep brown noise through a low-pass filter, with a slow swell and a few rolling
+// bumps as it fades, kept quiet so it sits in the background.
 function thunder() {
   try {
     AC = AC || new (window.AudioContext || window.webkitAudioContext)();
     if (!noiseBuf) {
-      noiseBuf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
+      noiseBuf = AC.createBuffer(1, AC.sampleRate * 5, AC.sampleRate);
       const d = noiseBuf.getChannelData(0); let v = 0;
-      for (let i = 0; i < d.length; i++) { v = v * 0.98 + (Math.random() * 2 - 1) * 0.2; d[i] = v; }
+      for (let i = 0; i < d.length; i++) { v = (v + (Math.random() * 2 - 1) * 0.02) / 1.02; d[i] = v * 3.5; }   // brown noise
     }
-    const src = AC.createBufferSource(), g = AC.createGain(), t = AC.currentTime;
-    src.buffer = noiseBuf; g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.5, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
-    src.connect(g).connect(AC.destination); src.start(t); src.stop(t + 2);
+    const t = AC.currentTime, len = rnd(4.2, 3.2);
+    const src = AC.createBufferSource(); src.buffer = noiseBuf; src.playbackRate.value = rnd(0.9, 0.7);
+    const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.7;
+    lp.frequency.setValueAtTime(rnd(260, 180), t); lp.frequency.exponentialRampToValueAtTime(70, t + len);
+    const g = AC.createGain(), peak = rnd(0.4, 0.28);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + rnd(0.45, 0.25));          // soft swell, no crack
+    let k = t + 0.6;                                                         // rolling rumbles
+    for (let n = 0; n < 3; n++) { k += len * rnd(0.14, 0.1); g.gain.exponentialRampToValueAtTime(peak * rnd(0.5, 0.25), k); k += len * rnd(0.09, 0.06); g.gain.exponentialRampToValueAtTime(peak * rnd(0.8, 0.45) * (1 - n * 0.2), k); }
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    src.connect(lp).connect(g).connect(AC.destination); src.start(t); src.stop(t + len + 0.1);
   } catch (e) {}
 }
 function makeBolt() {
@@ -661,7 +670,7 @@ function updateWeather(dt) {
   lightning.flash = Math.max(0, lightning.flash - dt * 3);
   if (ZW.storm > 0.5 && Math.random() < dt * 0.35) {
     lightning.flash = 1; lightning.bolt = makeBolt();
-    setTimeout(thunder, rnd(700, 200));
+    setTimeout(thunder, rnd(2200, 800));   // far away: the rumble arrives well after the flash
   }
   const sw = ZW.night + ZW.aurora + ZW.space;
   if (sw > 0.3 && Math.random() < dt * 0.45 * sw) {
