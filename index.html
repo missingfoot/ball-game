@@ -243,6 +243,17 @@ function newGame(cp = { lvl: 0, score: 0, gems: 0 }) {
 // ---------- input ----------
 const keys = {};
 let jumpBuf = 0, touchSteer = null;
+// ---- mouse / trackpad steering (desktop, the main control) ----
+// The cursor's left/right position across the window is where the ball goes: the middle of
+// the window is the middle of the road, and the road's edges are reached well before the
+// window's edges, so a short trackpad swipe covers it. Arrow keys / A D take over while held;
+// moving the mouse again hands control back.
+const MOUSE_SPAN = 0.32;   // fraction of window width from centre to the road edge
+const mouse = { x: 0, active: false };
+addEventListener('pointermove', e => {
+  if (e.pointerType != 'mouse') return;
+  mouse.x = e.clientX; mouse.active = true;
+});
 
 // ---- tilt steering (device orientation) ----
 // The angle the phone is held at when you tap to start/retry becomes "centre".
@@ -341,6 +352,7 @@ function updateReady(dt) {
 }
 addEventListener('keydown', e => {
   keys[e.code] = true;
+  if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) mouse.active = false;
   if (['Space', 'ArrowUp', 'KeyW', 'Enter'].includes(e.code)) {
     e.preventDefault();
     if (!pressStart()) jumpBuf = 0.15;
@@ -504,6 +516,9 @@ function update(dt) {
     } else if (useTilt() && !inp) {
       gyro.smooth += (clamp((gyro.raw - gyro.neutral) / TILT_RANGE, -1.2, 1.2) - gyro.smooth) * Math.min(1, dt * 18);
       const target = 3.5 + gyro.smooth * 3.6;
+      tvx = clamp((target - b.x) * 12, -10, 10);
+    } else if (mouse.active && !inp && !touchSteer) {
+      const target = 3.5 + clamp((mouse.x - W / 2) / (W * MOUSE_SPAN), -1.2, 1.2) * 3.6;
       tvx = clamp((target - b.x) * 12, -10, 10);
     } else if (touchSteer && touchSteer.type != 'mouse' && touchSteer.cx !== undefined) {
       const target = touchSteer.bx + (touchSteer.cx - touchSteer.sx) / Math.min(W, H) * 9;
@@ -1541,7 +1556,7 @@ function draw() {
       ctx.beginPath(); ctx.roundRect(W / 2 - u * 8.5, H * 0.88 - u * 0.7, u * 17, u * (steerMode == 'tilt' ? 2.3 : 1.4), u * 0.6); ctx.fill();
       text(steerMode == 'tilt' ? 'tilt phone to steer · tap anywhere to jump' : 'drag to steer · quick tap to jump', W / 2, H * 0.88, u * 0.55, 'center', '#ffd9e6');
       if (steerMode == 'tilt') text('you\'ll get a moment to get comfy first', W / 2, H * 0.88 + u * 0.8, u * 0.5, 'center', '#ffd9e6');
-    } else text('← → / A D  steer    SPACE / CLICK  jump    V  view', W / 2, H * 0.94, u * 0.55, 'center', '#ffd9e6');
+    } else text('MOUSE  steer    CLICK / SPACE  jump    ← →  also steer    V  view', W / 2, H * 0.94, u * 0.55, 'center', '#ffd9e6');
   }
   if (state == 'dead' && deadT > 0.5) {
     ctx.fillStyle = `rgba(20,6,40,${Math.min(0.5, (deadT - 0.5))})`; ctx.fillRect(0, 0, W, H);
@@ -1576,6 +1591,9 @@ function frame(now) {
   acc += Math.min(0.1, (now - last) / 1000); last = now;
   while (acc >= STEP) { update(STEP); acc -= STEP; }
   draw();
+  // the cursor is the steering wheel during a run: hide it so it isn't in the way
+  const cur = state == 'play' || state == 'ready' ? 'none' : '';
+  if (cv.style.cursor != cur) cv.style.cursor = cur;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

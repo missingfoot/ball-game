@@ -5,7 +5,8 @@ A pseudo-3D marble roller on a winding sky road. It's a single `index.html` file
 **Play:** open `index.html` in a browser.
 
 - **Phone:** tilt to steer and tap anywhere to jump. The angle you hold the phone at when you tap to start is centre. The **Steer** button on the title and game-over screens switches to drag steering, where you drag to steer and quick-tap to jump.
-- **Keyboard:** ← → or A / D to steer, Space / W / ↑ / click to jump, V to switch view.
+- **Desktop (mouse / trackpad):** move the mouse left and right to steer: where the cursor is across the window is where the ball goes on the road (the road's edges are about a third of the window either side of centre). Click to jump. The cursor hides during a run.
+- **Keyboard (fallback):** ← → or A / D steer while held (moving the mouse hands control back), Space / W / ↑ jump, V switches view.
 - **View:** the **View** button on the title and game-over screens (or V) switches between *Ball centred* (the default), where the camera locks onto the ball so it stays in the middle of the screen and the road slides under it, and *Follow ball*, where the camera loosely follows and the ball moves around the screen. Your choice is remembered.
 - You only fall when nothing is under the ball. Hanging a little over the edge of a hole, or clipping its corner, is fine. Jump over gaps, steer around or hop onto raised pillars, and collect ◆ gems for +25 points. The ball rolls at a constant speed; the track gets harder the further you go.
 - Every 260 tiles you reach a new level, each with its own sky, weather and road colours: Sunset, Dusk (the sun sets), Moonlight (the moon rises, shooting stars), Thunderstorm (rain and lightning), Aurora, Deep Space (planets and nebulae) and Dawn (the sun rises). After Dawn it loops back to Sunset.
