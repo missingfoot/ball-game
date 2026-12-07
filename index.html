@@ -244,17 +244,23 @@ function newGame(cp = { lvl: 0, score: 0, gems: 0 }) {
 const keys = {};
 let jumpBuf = 0, touchSteer = null;
 // ---- mouse / trackpad steering (desktop, the main control) ----
-// The cursor's left/right position across the window is where the ball goes: the middle of
-// the window is the middle of the road, and the road's edges are reached well before the
-// window's edges, so a short trackpad swipe covers it. Arrow keys / A D take over while held;
-// moving the mouse again hands control back.
-const MOUSE_SPAN = 0.32;   // fraction of window width from centre to the road edge
-const MOUSE_SPRING = 15;   // how briskly the ball glides to the cursor: higher = snappier, lower = floatier
-const mouse = { x: 0, active: false };
+// Raw sideways movement: the ball moves by however far the mouse moves left/right
+// (movementX), not to where the cursor is. During a run the pointer is locked (hidden and
+// captured) so it never runs into the screen edge; Esc frees it, a click takes it back.
+const MOUSE_SENS = 0.012;  // road tiles per pixel of mouse movement (the road is 7 tiles wide)
+const MOUSE_EASE = 0.06;   // seconds each movement is spread over: 0 = raw, higher = smoother/floatier
+const mouse = { dx: 0 };   // sideways movement not yet applied to the ball
 addEventListener('pointermove', e => {
-  if (e.pointerType != 'mouse') return;
-  mouse.x = e.clientX; mouse.active = true;
+  if (e.pointerType != 'mouse' || state != 'play') return;
+  // coalesced events: every raw report since the last one, so no movement is dropped
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  if (evs.length) for (const c of evs) mouse.dx += c.movementX * MOUSE_SENS;
+  else mouse.dx += e.movementX * MOUSE_SENS;
 });
+const lockMouse = () => {
+  if (isTouch || document.pointerLockElement || !cv.requestPointerLock) return;
+  try { const r = cv.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+};
 
 // ---- tilt steering (device orientation) ----
 // The angle the phone is held at when you tap to start/retry becomes "centre".
@@ -340,6 +346,7 @@ let readyT = 0, readyTick = 0;
 const READY_SECS = 3;
 function startPlay() {
   beep(440, 0.15, 'triangle', 0.08, 440);
+  mouse.dx = 0; lockMouse();
   if (steerMode == 'tilt' && isTouch && !gyro.denied) { state = 'ready'; readyT = READY_SECS; readyTick = READY_SECS; }
   else { state = 'play'; recentre(); }
 }
@@ -353,7 +360,6 @@ function updateReady(dt) {
 }
 addEventListener('keydown', e => {
   keys[e.code] = true;
-  if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) mouse.active = false;
   if (['Space', 'ArrowUp', 'KeyW', 'Enter'].includes(e.code)) {
     e.preventDefault();
     if (!pressStart()) jumpBuf = 0.15;
@@ -376,7 +382,7 @@ cv.addEventListener('pointerdown', e => {
   if (menuOpen()) { const btn = menuButtons().find(b => inBtn(e, b)); pressedBtn = btn ? btn.id : null; return; }
   if (state == 'ready') { readyT = Math.min(readyT, 0.001); return; }   // tap: skip the countdown
   if (state != 'play') return;
-  if (e.pointerType == 'mouse') { jumpBuf = 0.15; return; }
+  if (e.pointerType == 'mouse') { jumpBuf = 0.15; lockMouse(); return; }
   // tilt mode: every touch is a jump, straight away
   if (useTilt()) { jumpBuf = 0.15; return; }
   // drag mode: drag steers; a quick tap without moving jumps
@@ -508,7 +514,7 @@ function update(dt) {
   if (state == 'play' || demo) {
     // steering
     let inp = demo ? 0 : (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
-    let tvx = inp * 7.5, direct = false;
+    let tvx = inp * 7.5;
     if (demo) {
       // switch lanes right where the track does (old and new lanes overlap there), and briskly
       const r = row(Math.floor(b.z + 0.5));
@@ -518,20 +524,23 @@ function update(dt) {
       gyro.smooth += (clamp((gyro.raw - gyro.neutral) / TILT_RANGE, -1.2, 1.2) - gyro.smooth) * Math.min(1, dt * 18);
       const target = 3.5 + gyro.smooth * 3.6;
       tvx = clamp((target - b.x) * 12, -10, 10);
-    } else if (mouse.active && !inp && !touchSteer) {
-      // mouse: the ball is pulled to the cursor by a critically damped spring, so it has
-      // momentum like tilt does (accelerates, glides, eases to a stop) but never overshoots.
-      const target = 3.5 + clamp((mouse.x - W / 2) / (W * MOUSE_SPAN), -1.2, 1.2) * 3.6;
-      const k = MOUSE_SPRING;
-      tvx = clamp(b.vx + (k * k * (target - b.x) - 2 * k * b.vx) * dt, -25, 25); direct = true;
     } else if (touchSteer && touchSteer.type != 'mouse' && touchSteer.cx !== undefined) {
       const target = touchSteer.bx + (touchSteer.cx - touchSteer.sx) / Math.min(W, H) * 9;
       tvx = clamp((target - b.x) * 12, -10, 10);
     }
-    if (direct) b.vx = tvx; else b.vx += (tvx - b.vx) * Math.min(1, dt * 14);
+    b.vx += (tvx - b.vx) * Math.min(1, dt * 14);
     if (b.rescueX != null) b.vx = clamp((b.rescueX - b.x) * 8, -12, 12);   // shield is carrying you to safety
     b.x += b.vx * dt;
     if (b.ground) rollSide -= b.vx * dt / R;
+    // mouse: the ball moves by the mouse's sideways movement, each movement eased out over
+    // ~MOUSE_EASE so it glides rather than jumps. Capped at 40 tiles/s so a flick can't tunnel
+    // through a block; the rest carries over.
+    if (demo || b.rescueX != null) mouse.dx = 0;
+    else if (mouse.dx) {
+      const m = clamp(mouse.dx * (1 - Math.exp(-dt / MOUSE_EASE)), -40 * dt, 40 * dt);
+      mouse.dx -= m; b.x += m;
+      if (b.ground) rollSide -= m / R;
+    }
     b.z += speed * dt;
     roll += speed * dt / R * 0.4; // visual spin, slowed to avoid strobing
 
@@ -1609,6 +1618,7 @@ function frame(now) {
   draw();
   if (blend) { ball.x = cur.bx; ball.y = cur.by; ball.z = cur.bz; cam.x = cur.cx; cam.y = cur.cy; cam.z = cur.cz; }
   // the cursor is the steering wheel during a run: hide it so it isn't in the way
+  if (menuOpen() && document.pointerLockElement) document.exitPointerLock();   // cursor back for the buttons
   const cursor = state == 'play' || state == 'ready' ? 'none' : '';
   if (cv.style.cursor != cursor) cv.style.cursor = cursor;
   requestAnimationFrame(frame);
