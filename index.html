@@ -249,6 +249,7 @@ let jumpBuf = 0, touchSteer = null;
 // window's edges, so a short trackpad swipe covers it. Arrow keys / A D take over while held;
 // moving the mouse again hands control back.
 const MOUSE_SPAN = 0.32;   // fraction of window width from centre to the road edge
+const MOUSE_SPRING = 15;   // how briskly the ball glides to the cursor: higher = snappier, lower = floatier
 const mouse = { x: 0, active: false };
 addEventListener('pointermove', e => {
   if (e.pointerType != 'mouse') return;
@@ -518,11 +519,11 @@ function update(dt) {
       const target = 3.5 + gyro.smooth * 3.6;
       tvx = clamp((target - b.x) * 12, -10, 10);
     } else if (mouse.active && !inp && !touchSteer) {
-      // mouse: the ball goes straight to the cursor, with only a ~25ms ease to hide input jitter.
-      // No speed easing on top, so no overshoot; the 40 tiles/s cap just stops it tunnelling
-      // through a block in one physics step.
+      // mouse: the ball is pulled to the cursor by a critically damped spring, so it has
+      // momentum like tilt does (accelerates, glides, eases to a stop) but never overshoots.
       const target = 3.5 + clamp((mouse.x - W / 2) / (W * MOUSE_SPAN), -1.2, 1.2) * 3.6;
-      tvx = clamp((target - b.x) * 40, -40, 40); direct = true;
+      const k = MOUSE_SPRING;
+      tvx = clamp(b.vx + (k * k * (target - b.x) - 2 * k * b.vx) * dt, -25, 25); direct = true;
     } else if (touchSteer && touchSteer.type != 'mouse' && touchSteer.cx !== undefined) {
       const target = touchSteer.bx + (touchSteer.cx - touchSteer.sx) / Math.min(W, H) * 9;
       tvx = clamp((target - b.x) * 12, -10, 10);
