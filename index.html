@@ -507,7 +507,7 @@ function update(dt) {
   if (state == 'play' || demo) {
     // steering
     let inp = demo ? 0 : (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
-    let tvx = inp * 7.5;
+    let tvx = inp * 7.5, direct = false;
     if (demo) {
       // switch lanes right where the track does (old and new lanes overlap there), and briskly
       const r = row(Math.floor(b.z + 0.5));
@@ -518,13 +518,16 @@ function update(dt) {
       const target = 3.5 + gyro.smooth * 3.6;
       tvx = clamp((target - b.x) * 12, -10, 10);
     } else if (mouse.active && !inp && !touchSteer) {
+      // mouse: the ball goes straight to the cursor, with only a ~25ms ease to hide input jitter.
+      // No speed easing on top, so no overshoot; the 40 tiles/s cap just stops it tunnelling
+      // through a block in one physics step.
       const target = 3.5 + clamp((mouse.x - W / 2) / (W * MOUSE_SPAN), -1.2, 1.2) * 3.6;
-      tvx = clamp((target - b.x) * 12, -10, 10);
+      tvx = clamp((target - b.x) * 40, -40, 40); direct = true;
     } else if (touchSteer && touchSteer.type != 'mouse' && touchSteer.cx !== undefined) {
       const target = touchSteer.bx + (touchSteer.cx - touchSteer.sx) / Math.min(W, H) * 9;
       tvx = clamp((target - b.x) * 12, -10, 10);
     }
-    b.vx += (tvx - b.vx) * Math.min(1, dt * 14);
+    if (direct) b.vx = tvx; else b.vx += (tvx - b.vx) * Math.min(1, dt * 14);
     if (b.rescueX != null) b.vx = clamp((b.rescueX - b.x) * 8, -12, 12);   // shield is carrying you to safety
     b.x += b.vx * dt;
     if (b.ground) rollSide -= b.vx * dt / R;
@@ -1585,15 +1588,28 @@ function watchPerf(dt) {
     perf.n = perf.sum = 0;
   }
 }
+let prevSnap = null;
+const snap = () => ({ b: ball, c: cam, bx: ball.x, by: ball.y, bz: ball.z, cx: cam.x, cy: cam.y, cz: cam.z });
 function frame(now) {
   watchPerf(now - last);
   runBakes(state == 'play' ? 2.5 : 6);   // finish baking scenery in the background
   acc += Math.min(0.1, (now - last) / 1000); last = now;
-  while (acc >= STEP) { update(STEP); acc -= STEP; }
+  while (acc >= STEP) { prevSnap = snap(); update(STEP); acc -= STEP; }
+  // Draw between the last two physics steps, so motion is even at any refresh rate
+  // (144Hz, 165Hz...) instead of some frames getting two steps and some none.
+  // Skipped across a restart/teleport, where blending would smear the jump.
+  const cur = snap(), p = prevSnap;
+  const blend = p && p.b === ball && p.c === cam && Math.abs(cur.bz - p.bz) < 1;
+  if (blend) {
+    const a = acc / STEP;
+    ball.x = lerp(p.bx, cur.bx, a); ball.y = lerp(p.by, cur.by, a); ball.z = lerp(p.bz, cur.bz, a);
+    cam.x = lerp(p.cx, cur.cx, a); cam.y = lerp(p.cy, cur.cy, a); cam.z = lerp(p.cz, cur.cz, a);
+  }
   draw();
+  if (blend) { ball.x = cur.bx; ball.y = cur.by; ball.z = cur.bz; cam.x = cur.cx; cam.y = cur.cy; cam.z = cur.cz; }
   // the cursor is the steering wheel during a run: hide it so it isn't in the way
-  const cur = state == 'play' || state == 'ready' ? 'none' : '';
-  if (cv.style.cursor != cur) cv.style.cursor = cur;
+  const cursor = state == 'play' || state == 'ready' ? 'none' : '';
+  if (cv.style.cursor != cursor) cv.style.cursor = cursor;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
